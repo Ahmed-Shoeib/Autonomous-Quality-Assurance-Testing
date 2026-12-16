@@ -47,4 +47,37 @@ def test_does_not_wait_beyond_budget_or_daily_quota(monkeypatch, deadline, wait)
 
     cfg = SimpleNamespace(max_seconds=100, llm_rate_limit_retries=3, llm_max_retry_wait_seconds=60)
     with pytest.raises(Limited):
-        invoke_with_backoff(SimpleNamespace(invoke=invoke), [], cfg, SimpleNamespace(deadline=deadline), "ui_explorer")
+        invoke_with_backoff(SimpleNamespace(invoke=invoke), [], cfg, SimpleNamespace(deadline=deadline, store=SimpleNamespace(append=lambda *args: None)), "ui_explorer")
+
+def test_retries_only_groq_tool_generation_rejection(monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr("qa_poc.rate_limits.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("qa_poc.rate_limits.time.sleep", lambda delay: clock.__setitem__(0, clock[0] + delay))
+    calls, events = [], []
+
+    class Rejected(Exception):
+        status_code = 400
+        body = {"error": {"code": "tool_use_failed", "failed_generation": "private payload"}}
+
+    def invoke(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise Rejected
+        return "success"
+
+    cfg = SimpleNamespace(llm_provider="groq", max_seconds=30, llm_rate_limit_retries=1)
+    tools = SimpleNamespace(deadline=30, store=SimpleNamespace(append=lambda *args: events.append(args)))
+    assert invoke_with_backoff(SimpleNamespace(invoke=invoke), [], cfg, tools, "ui_explorer") == "success"
+    assert len(calls) == 2
+    assert events[0][1]["event"] == "tool_generation_rejected"
+    assert "private payload" not in str(events)
+
+    def reject_other(*args, **kwargs):
+        calls.append(1)
+        error = Rejected()
+        error.body = {"error": {"code": "invalid_request"}}
+        raise error
+
+    with pytest.raises(Rejected):
+        invoke_with_backoff(SimpleNamespace(invoke=reject_other), [], cfg, tools, "ui_explorer")
+    assert len(calls) == 3

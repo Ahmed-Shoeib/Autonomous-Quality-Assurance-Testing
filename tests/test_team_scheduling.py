@@ -1,13 +1,16 @@
 import time
 from types import SimpleNamespace
 from qa_poc.agents import Team, GOALS
-from qa_poc.schemas import Blackboard, Check, Outcome, RULES
+from qa_poc.schemas import Blackboard, Check, Outcome
+from qa_poc.task_rules import RULES
 from qa_poc.tools import ToolLayer
+from qa_poc.task_adapter import register_task_plan
 
 
 def team_fixture():
     team = Team.__new__(Team)
     team.board = Blackboard(run_id="scheduler-fixture", mode="test_double")
+    register_task_plan(team.board, "task_lifecycle")
     team.cfg = SimpleNamespace(max_actions=60)
     team.tools = SimpleNamespace(deadline=time.monotonic() + 100, probes={}, last_responses={}, cfg=team.cfg, board=team.board,
         store=SimpleNamespace(save=lambda: None))

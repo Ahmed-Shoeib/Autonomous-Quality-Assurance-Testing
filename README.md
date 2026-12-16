@@ -6,7 +6,7 @@ A CLI implementation of the supplied demo plan: a real authenticated task app, P
 
 ## Local setup (Windows / PowerShell)
 
-Use Python 3.11 or newer (verified here with 3.13). From this repository:
+Use Python 3.11 or newer with Git on PATH. Phase A used Python 3.14 on Windows. From this repository:
 
 ```powershell
 python -m venv .venv
@@ -56,14 +56,14 @@ Edit the following values in `.env`:
 ```dotenv
 LLM_PROVIDER=groq
 LLM_MODEL=qwen/qwen3.8-27b
-LLM_API_KEY=YOUR_GROQ_KEY
+GROQ_API_KEY=
 LLM_BASE_URL=https://api.groq.com
 LLM_REASONING_EFFORT=none
 LANGSMITH_TRACING=false
 LANGCHAIN_TRACING_V2=false
 ```
 
-Create a Groq API key at https://console.groq.com/keys and put it in `LLM_API_KEY`. **No LangChain or LangSmith key is required.** LangChain runs as a local library. Optional hosted LangSmith tracing stays disabled; local structured traces are always recorded.
+Create a Groq API key at https://console.groq.com/keys and set `GROQ_API_KEY` in your local environment or gitignored `.env`. An explicit `LLM_API_KEY` takes precedence and remains available for other providers. **No LangChain or LangSmith key is required.** LangChain runs as a local library. Optional hosted LangSmith tracing stays disabled; local structured traces are always recorded.
 
 The project includes the native `langchain-groq` adapter and retains `langchain-openai` for other configurations. `LLM_PROVIDER` selects a LangChain adapter; `LLM_BASE_URL` optionally overrides its endpoint. With `groq`, use the root `https://api.groq.com` or leave it blank for the SDK default. The runner also accepts the earlier compatibility URL ending in `/openai/v1` and removes that suffix because the native SDK appends it. The selected Qwen model supports tool calling, and `LLM_REASONING_EFFORT=none` selects its instruct mode so output tokens go toward actions. Clear this value when choosing a model that does not support the setting. Groq requests disable parallel tool calls because specialist actions execute one at a time.
 
@@ -154,6 +154,16 @@ Rules cover login (200), revoked old-session access (401), UI persistence, exact
 Code defaults are 300 seconds, 60 execution units including nested HTTP/replay requests, one decision per activation (configurable up to six), one retry for transient GET failures, two replays per failure, eight source files, and 30,000 model tokens. The Groq `.env.example` allows 600 seconds and 60,000 model tokens for provider waits. Model input usage is estimated before calls and reconciled with provider usage afterward; provider tokenization can differ. Cleanup has a separate bounded allowance and still runs after the exploration limit. Local traces record usage, not dollar costs.
 
 Source verification uses both the repository commit and a SHA-256 digest of the exact copied frontend, authorization and backend sources. This supports uncommitted implementation builds without pretending the commit alone identifies them. A drift or mismatch blocks source conclusions.
+
+For `run`, exit status 0 means all checks and cleanup passed, 1 means the application failed at least one check in a completed run, and 2 means the run was blocked or incomplete. The three-build `evaluate` command records expected seeded failures in its comparison and exits 2 for incomplete checks or cleanup.
+
+## Browser-only observation
+
+Use `qa-poc observe` with a target URL, objective and expected title to check a page using real Chromium. This command uses workspace files for state and needs neither task credentials nor PostgreSQL. See the [Phase B progress document](docs/phase-b-progress.md) for the command and shared interfaces.
+
+## Reviewed browser workflows
+
+Use `plan-browser` to turn a request into a reviewable plan. Inspect the plan, and execute it with `run-browser --approve` only on a controlled test target. The two commands require a model key and use the workspace file store. The browser runner uses the plan's approved actions and test data aliases, and isolated sessions for supplied test accounts. See [Phase C progress](docs/phase-c-progress.md) for the request format, commands and verification.
 
 ## Tests
 

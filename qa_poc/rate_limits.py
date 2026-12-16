@@ -24,17 +24,40 @@ def invoke_with_backoff(model, messages, cfg, tools, role):
         try:
             return model.invoke(messages, config={"callbacks": []})
         except Exception as exc:
-            if getattr(exc, "status_code", None) != 429 or attempt >= retries:
+            status = getattr(exc, "status_code", None)
+            body = getattr(exc, "body", None)
+            error = body.get("error", body) if isinstance(body, dict) else {}
+            tool_rejected = (status == 400 and getattr(cfg, "llm_provider", "") == "groq"
+                             and isinstance(error, dict) and error.get("code") == "tool_use_failed")
+            if tool_rejected or status == 429:
+                delay = 1 if tool_rejected else retry_delay(exc, attempt)
+            else:
+                if isinstance(status, int):
+                    tools.store.append("provider_events.jsonl", {
+                        "agent": role, "event": "request_rejected", "status": status,
+                    })
                 raise
-            delay = retry_delay(exc, attempt)
             deadline = getattr(tools, "deadline", time.monotonic() + cfg.max_seconds)
-            if delay > max_wait or time.monotonic() + delay + 2 >= deadline:
+            event = "tool_generation_rejected" if tool_rejected else "rate_limit_wait"
+            blocked_by = None
+            if attempt >= retries:
+                blocked_by = "retry_count"
+            elif delay > max_wait:
+                blocked_by = "retry_wait_limit"
+            elif time.monotonic() + delay + 2 >= deadline:
+                blocked_by = "run_deadline"
+            if blocked_by:
+                tools.store.append("provider_events.jsonl", {
+                    "agent": role, "event": event, "status": status, "retry_exhausted": True,
+                    "blocked_by": blocked_by, "wait_seconds": delay,
+                })
                 raise
-            tools.store.append("provider_events.jsonl", {"agent": role, "event": "rate_limit_wait",
-                "status": 429, "retry": attempt + 1, "wait_seconds": delay})
-            print(f"{role}: provider rate limit; retry {attempt + 1}/{retries} in {delay:.1f}s", flush=True)
+            tools.store.append("provider_events.jsonl", {"agent": role, "event": event,
+                "status": status, "retry": attempt + 1, "wait_seconds": delay})
+            reason = "Groq rejected a tool generation" if tool_rejected else "provider rate limit"
+            print(f"{role}: {reason}; retry {attempt + 1}/{retries} in {delay:.1f}s", flush=True)
             if hasattr(tools, "show_status"):
-                tools.show_status(f"{role}: waiting {delay:.1f}s for provider quota")
+                tools.show_status(f"{role}: waiting for model retry")
             # Small slices preserve interruption handling; outer finally performs cleanup.
             wake = time.monotonic() + delay
             while time.monotonic() < wake:

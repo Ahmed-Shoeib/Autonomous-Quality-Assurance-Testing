@@ -3,6 +3,8 @@ from enum import Enum
 from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
+from .contracts import AssertionSpec, Capability, EvidenceRecord, TargetProfile, TestPlan
+
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -53,29 +55,21 @@ class Message(BaseModel):
     pending_checks: list[str] = Field(default_factory=list)
 
 
-RULES = {
-    "LOGIN_PROTECTED": ("WF-01", "Valid login grants GET /api/tasks: 200"),
-    "LOGOUT_REVOKES_SESSION": ("WF-01", "Old session after logout receives 401"),
-    "TASK_PERSISTENCE": ("WF-02", "Saved incomplete task remains visible after reload"),
-    "API_VALUES_MATCH": ("WF-02", "GET task: 200, with exact saved ID/title/owner/completed"),
-    "DB_VALUES_MATCH": ("WF-02", "Database row matches saved ID/title/owner/completed"),
-    "TASK_EDIT": ("WF-02", "Owner PATCH returns 200 and new title persists in API/DB/UI"),
-    "TASK_DELETE": ("WF-02", "Owner DELETE returns 204; API 404, row absent, UI absent"),
-    "OWNER_ONLY_EDIT": ("WF-03", "B PATCH of A's record: 403, saved values unchanged"),
-    "OWNER_UI_ISOLATION": ("WF-03", "B cannot see or edit A's task in UI"),
-}
-
-
 class Blackboard(BaseModel):
     run_id: str
     mode: str
-    target_rules: list[str] = Field(default_factory=lambda: list(RULES))
+    target_rules: list[str] = Field(default_factory=list)
     app_version: str = ""
     source_commit: str = ""
     source_verified: bool = False
     started_at: str = Field(default_factory=now)
-    rules: dict[str, Any] = Field(default_factory=lambda: RULES.copy())
-    goals: list[str] = Field(default_factory=lambda: list(RULES))
+    rules: dict[str, Any] = Field(default_factory=dict)
+    goals: list[str] = Field(default_factory=list)
+    assertion_specs: dict[str, AssertionSpec] = Field(default_factory=dict)
+    target: TargetProfile | None = None
+    plan: TestPlan | None = None
+    capabilities: set[Capability] = Field(default_factory=set)
+    evidence: list[EvidenceRecord] = Field(default_factory=list)
     coverage: list[str] = Field(default_factory=list)
     observations: list[dict[str, Any]] = Field(default_factory=list)
     identities: list[str] = Field(default_factory=lambda: ["user_a", "user_b"])
@@ -93,3 +87,38 @@ class Blackboard(BaseModel):
     cleanup_records: list[int] = Field(default_factory=list)
     budgets: dict[str, int] = Field(default_factory=lambda: {"actions": 0, "model_tokens": 0})
     stop_reason: str = ""
+
+    def register_plan(self, plan: TestPlan):
+        if self.assertion_specs:
+            raise ValueError("A plan is already registered for this run")
+        self.plan = plan
+        self.assertion_specs = {spec.rule_id: spec for spec in plan.assertions}
+        self.target_rules = list(self.assertion_specs)
+        self.goals = self.target_rules.copy()
+        self.rules = {spec.rule_id: (spec.workflow_id, spec.expected) for spec in plan.assertions}
+
+    def assertion_spec(self, rule_id: str) -> AssertionSpec:
+        return self.assertion_specs[rule_id]
+
+    def unmet_dependencies(self, rule_id: str) -> list[str]:
+        return [dep for dep in self.assertion_spec(rule_id).depends_on
+                if dep not in self.assertions or self.assertions[dep].outcome != Outcome.PASS]
+
+    def record_assertion(self, rule_id, passed, expected, actual, evidence_refs, action_id):
+        spec = self.assertion_spec(rule_id)
+        if not spec.required_capabilities.issubset(self.capabilities):
+            raise ValueError(f"Unavailable capabilities for assertion {rule_id}")
+        if self.unmet_dependencies(rule_id):
+            raise ValueError(f"Unsatisfied dependencies for assertion {rule_id}")
+        check = Check(rule_id=rule_id, workflow_id=spec.workflow_id, outcome=Outcome.PASS if passed else Outcome.FAIL,
+                      expected=expected, actual=actual, evidence_refs=evidence_refs, action_id=action_id)
+        # Preserve the first observed failure even if a later attempt passes.
+        prior = self.assertions.get(rule_id)
+        if prior is None or prior.outcome != Outcome.FAIL:
+            self.assertions[rule_id] = check
+        if not passed and rule_id not in self.failures:
+            self.failures.append(rule_id)
+        if rule_id not in self.coverage:
+            self.coverage.append(rule_id)
+        self.pending_checks = [item for item in self.pending_checks if item != rule_id]
+        return check

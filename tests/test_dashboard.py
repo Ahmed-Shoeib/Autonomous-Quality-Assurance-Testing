@@ -66,13 +66,16 @@ def test_reports_serve_real_evidence_and_reject_traversal(tmp_path):
     (folder / "report.json").write_text(json.dumps(report))
     (folder / "screenshots").mkdir()
     (folder / "screenshots/check.png").write_bytes(b"test-evidence")
+    (folder / "browser_evidence").mkdir()
+    (folder / "browser_evidence/initial_observation.json").write_text('{"title": "Catalog"}', encoding="utf-8")
     secret = tmp_path / "private.json"
     secret.write_text('{"secret":"private"}')
     with TestClient(create_app(cfg, tmp_path / "control")) as client:
         client.get("/")
         data = client.get("/api/runs/run_123456abcdef/report").json()
         assert data["report"] == report
-        assert data["evidence"] == ["screenshots/check.png"]
+        assert set(data["evidence"]) == {"screenshots/check.png", "browser_evidence/initial_observation.json"}
+        assert client.get(f"/api/runs/{folder.name}/artifacts/browser_evidence/initial_observation.json").json() == {"title": "Catalog"}
         assert client.get("/api/runs/run_123456abcdef/artifacts/screenshots/check.png").content == b"test-evidence"
         assert client.get("/api/runs/run_123456abcdef/artifacts/..%2F..%2Fprivate.json").status_code == 404
         assert client.get("/api/runs/invalid/report").status_code == 404

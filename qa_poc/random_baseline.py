@@ -1,12 +1,12 @@
 """Seeded random valid actions, using the same app, identities, tools and budgets."""
 import random
-from .schemas import Decision, RULES
+from .schemas import Decision
 
 
 def run_random(tools, seed):
     rng = random.Random(seed)
     tools.store.write("random_settings.json", {"seed": seed, "selection": "random_valid_actions", "llm": False})
-    while len(tools.board.assertions) < len(RULES):
+    while not all(rule in tools.board.assertions for rule in tools.board.target_rules):
         board = tools.board
         candidates = [
             ("ui_explorer", "observe_page", {}),

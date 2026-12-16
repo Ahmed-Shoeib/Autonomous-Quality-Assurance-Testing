@@ -1,0 +1,275 @@
+"""Semantic observation and actions for approved functional workflows."""
+import time
+from urllib.parse import urljoin
+
+from playwright.sync_api import Error, TimeoutError
+
+from .browser_adapter import BrowserAdapter
+from .contracts import Capability, PageObservation
+from .runner import BudgetExpired
+from .workflow_contracts import origin
+
+
+OBSERVE = r"""() => {
+  const visible = e => e.checkVisibility() && e.getClientRects().length > 0;
+  const text = e => (e.innerText || e.textContent || '').trim().replace(/\s+/g, ' ');
+  const labelText = e => {
+    const copy = e.cloneNode(true);
+    copy.querySelectorAll('input,textarea,select,button').forEach(child => child.remove());
+    return text(copy);
+  };
+  const label = e => {
+    const names = (e.getAttribute('aria-labelledby') || '').split(/\s+/)
+      .map(id => document.getElementById(id)).filter(Boolean).map(text).join(' ');
+    return names || e.getAttribute('aria-label') || Array.from(e.labels || [], labelText).join(' ')
+      || (e.matches('button,a,[role]') ? text(e) : '') || e.getAttribute('placeholder')
+      || (e.matches('input[type=submit],input[type=button]') ? e.value : '') || '';
+  };
+  const elements = [...document.querySelectorAll('a[href],button,input,textarea,select,[role=button],[role=link],[role=checkbox],[role=switch]')]
+    .filter(e => visible(e) && !e.matches('input[type=hidden],input[type=file]')).slice(0, 60);
+  return { elements, title: document.title, text: (document.body?.innerText || '').slice(0,4000),
+    controls: elements.map(e => {
+      const tag = e.tagName.toLowerCase();
+      const type = tag === 'input' ? e.type : tag === 'button' ? e.type : '';
+      const role = e.getAttribute('role') || ({a:'link',button:'button',select:'combobox',textarea:'textbox'})[tag]
+        || ({checkbox:'checkbox',radio:'radio',submit:'button',button:'button',number:'spinbutton'})[type] || 'textbox';
+      return { role, label: label(e).slice(0,160), input_type: type,
+        filled: role === "textbox" || role === "spinbutton" ? Boolean(e.value) : null,
+        disabled: e.matches(':disabled,[aria-disabled=true]'),
+        checked: e.matches('input[type=checkbox],input[type=radio]') ? e.checked :
+          e.hasAttribute('aria-checked') ? e.getAttribute('aria-checked') === 'true' : null,
+        options: tag === 'select' ? [...e.options].slice(0,40).map(o => o.label) : [],
+        selected: tag === 'select' ? e.selectedOptions[0]?.label || null : null };
+    })
+  };
+}"""
+
+
+class RecoverableAction(RuntimeError):
+    pass
+
+
+class UncertainSubmission(RuntimeError):
+    pass
+
+
+class FunctionalBrowser(BrowserAdapter):
+    def __init__(self, config, target, board, store, session_names, credentials, *, retain_fixture_data=False):
+        super().__init__(config, target, board, store)
+        self.session_names = session_names
+        self.credentials = credentials
+        self.retain_fixture_data = retain_fixture_data
+        self.submission_requests = 0
+        self.submission_outcome_uncertain = False
+        self.sessions = {}
+        self.refs = {}
+        self.snapshot = None
+        self.generation = 0
+        self.status = {}
+        self.active = ""
+        self.submission_page = None
+        self.post_allowed = False
+        self.post_uncertain = False
+        self.deadline = time.monotonic() + config.max_seconds
+        self.allowed_origin = origin(target.url)
+
+    def check_stop(self):
+        if self.config.stop_file and self.config.stop_file.exists():
+            raise BudgetExpired("Stopped by user")
+        if time.monotonic() >= self.deadline:
+            raise BudgetExpired("Run time budget exhausted")
+
+    def timeout(self):
+        self.check_stop()
+        return max(1, int(min(4, self.deadline - time.monotonic()) * 1000))
+
+    def setup(self):
+        self.open_browser()
+        for name in self.session_names:
+            context = self.browser.new_context(accept_downloads=False, service_workers="block")
+            context.route("**/*", self.route_request)
+            self.sessions[name] = context.new_page()
+        self.board.capabilities.add(Capability.BROWSER)
+        if any(self.credentials.values()):
+            self.board.capabilities.add(Capability.AUTHENTICATION)
+
+    def route_request(self, route):
+        request = route.request
+        if origin(request.url) != self.allowed_origin:
+            route.abort()
+            return
+        if request.method == "POST":
+            if not self.post_allowed or request.frame.page != self.submission_page:
+                route.abort()
+                return
+            self.post_allowed = False
+            self.submission_requests += 1
+        elif request.method not in {"GET", "HEAD"}:
+            route.abort()
+            return
+        # Follow allowed HTTP redirects in Chromium after checking each Location.
+        try:
+            response = route.fetch(max_redirects=0, max_retries=0, timeout=self.timeout())
+        except (Error, BudgetExpired):
+            if request.method == "POST":
+                self.post_uncertain = self.submission_outcome_uncertain = True
+            route.abort()
+            return
+        try:
+            location = response.headers.get("location")
+            if 300 <= response.status < 400 and location and origin(urljoin(request.url, location)) != self.allowed_origin:
+                route.abort()
+            elif 300 <= response.status < 400 and location and request.method == "POST" and response.status in {307, 308}:
+                # Do not forward a POST through a redirect after it may have committed.
+                self.post_uncertain = self.submission_outcome_uncertain = True
+                route.abort()
+            else:
+                route.fulfill(response=response)
+        finally:
+            response.dispose()
+
+    def session(self, name):
+        self.active = name
+        self.page = self.sessions[name]
+        if self.page.url == "about:blank":
+            self.navigate()
+
+    def navigate(self, reload=False):
+        options = {"wait_until": "domcontentloaded", "timeout": self.timeout()}
+        response = self.page.reload(**options) if reload else self.page.goto(str(self.target.url), **options)
+        if response is not None:
+            self.status[self.active] = response.status
+
+    def inspect(self):
+        self.check_stop()
+        previous, self.snapshot = self.snapshot, self.page.evaluate_handle(OBSERVE)
+        if previous:
+            previous.dispose()
+        self.generation += 1
+        raw = self.snapshot.get_property("controls")
+        try:
+            controls = raw.json_value()
+        finally:
+            raw.dispose()
+        title = self.snapshot.get_property("title")
+        visible_text = self.snapshot.get_property("text")
+        try:
+            self.refs = {f"g{self.generation}-{i}": (i, item) for i, item in enumerate(controls)}
+            return PageObservation(url=self.page.url, status=self.status.get(self.active, 0),
+                                   title=title.json_value(), visible_text=visible_text.json_value(),
+                                   controls=[{"ref": ref, **item} for ref, (_, item) in self.refs.items()])
+        finally:
+            title.dispose()
+            visible_text.dispose()
+
+    def perform(self, action, data, expected, field, match):
+        name = action.action
+        timeout = self.timeout()
+        if name in {"navigate", "reload"}:
+            self.navigate(reload=name == "reload")
+            return
+        if name == "wait":
+            value = self.page.wait_for_function("""({expected, field, match}) => {
+              const value = field === 'url' ? location.href : field === 'title' ? document.title : document.body?.innerText || '';
+              return match === 'equals' ? value === expected : value.includes(expected);
+            }""", arg={"expected": expected, "field": field, "match": match}, timeout=timeout)
+            value.dispose()
+            return
+        self._element_action(action, data, timeout)
+
+    def _element_action(self, action, data, timeout):
+        if action.ref not in self.refs:
+            raise RecoverableAction("Control reference is stale; observe the current page")
+        index, control = self.refs[action.ref]
+        elements = self.snapshot.get_property("elements")
+        try:
+            element = elements.get_property(str(index))
+        finally:
+            elements.dispose()
+        try:
+            if not element.evaluate("(e) => e.isConnected && e.checkVisibility()"):
+                raise RecoverableAction("Control was replaced; observe the current page")
+            if control["disabled"]:
+                raise RecoverableAction("Control is disabled")
+            name = action.action
+            role = control["role"]
+            input_type = control["input_type"]
+            if name == "fill" and role in {"textbox", "spinbutton"}:
+                credentials = self.credentials.get(self.active, {})
+                if input_type == "password":
+                    if action.data_key != "password" or "password" not in credentials:
+                        raise RecoverableAction("Password input requires the session password alias")
+                    value = credentials["password"]
+                elif input_type in {"text", "email", "search", "tel", "url", "number", ""}:
+                    value = credentials.get("username", data.get("username")) if action.data_key == "username" else data.get(action.data_key)
+                    if value is None:
+                        raise RecoverableAction("Unknown approved input alias")
+                else:
+                    raise RecoverableAction("Unsupported input type")
+                if element.evaluate("(field, expected) => field.value === expected", value):
+                    raise RecoverableAction("This field already has the requested value; choose the next control")
+                element.as_element().fill(value, timeout=timeout)
+            elif name == "select" and role == "combobox" and action.data_key in data:
+                element.as_element().select_option(label=data[action.data_key], timeout=timeout)
+            elif name == "toggle" and role in {"checkbox", "radio", "switch"}:
+                control_element = element.as_element()
+                if input_type in {"checkbox", "radio"}:
+                    control_element.set_checked(action.checked, timeout=timeout)
+                elif control["checked"] != action.checked:
+                    control_element.click(timeout=timeout)
+            elif name == "click" and role in {"link", "button"} and input_type != "submit":
+                element.as_element().click(timeout=timeout)
+            elif name == "submit" and role == "button":
+                self._submit(element.as_element(),timeout)
+            else:
+                raise RecoverableAction("Action is incompatible with this control")
+        finally:
+            element.dispose()
+
+    def _submit(self, element, timeout):
+        self.submission_page = self.page
+        self.post_allowed = True
+        self.post_uncertain = False
+        try:
+            element.click(timeout=timeout)
+            # Let a normal async submit dispatch while its one POST remains authorized.
+            if self.post_allowed:
+                try:
+                    self.page.wait_for_event("request", predicate=lambda request: request.method == "POST",
+                                             timeout=min(500, timeout))
+                except TimeoutError:
+                    pass
+            if self.post_uncertain:
+                raise UncertainSubmission("Submission response unavailable; do not replay")
+        except Error as exc:
+            self.submission_outcome_uncertain = True
+            raise UncertainSubmission("Submission outcome is uncertain; reconcile through observation only") from exc
+        finally:
+            self.post_allowed = False
+            self.submission_page = None
+
+    def cleanup(self):
+        """Close browser contexts and report the separate data disposition."""
+        try:
+            result = super().cleanup()
+        except Exception as exc:
+            result = {"outcome": "INCONCLUSIVE", "records": [], "reservations_released": True,
+                      "error_type": type(exc).__name__}
+        result["browser_sessions"] = {
+            "outcome": result["outcome"],
+            "contexts_opened": len(self.sessions),
+            "server_session_revocation": "NOT_VERIFIED" if self.credentials else "NOT_REQUESTED",
+        }
+        if self.submission_outcome_uncertain:
+            disposition = "UNRESOLVED"
+        elif not self.submission_requests:
+            disposition = "NO_SUBMISSION_OBSERVED"
+        elif self.retain_fixture_data:
+            disposition = "RETENTION_INTENDED"
+        else:
+            disposition = "UNRESOLVED"
+        result["application_data"] = {
+            "outcome": disposition, "authorized_post_attempts": self.submission_requests,
+            "removal_verified": False,
+        }
+        return result

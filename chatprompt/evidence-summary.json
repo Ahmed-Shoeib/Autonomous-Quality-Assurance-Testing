@@ -1,0 +1,665 @@
+{
+  "note": "Field allowlist extracted from saved reports. Raw requests, responses, logs, DOM, screenshots, and credentials are omitted.",
+  "runs": [
+    {
+      "run_id": "run_6b2f95e1b407",
+      "mode": "llm",
+      "assertions": [
+        {
+          "rule_id": "LOGIN_PROTECTED",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "LOGOUT_REVOKES_SESSION",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "DB_VALUES_MATCH",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "TASK_PERSISTENCE",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "API_VALUES_MATCH",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "OWNER_UI_ISOLATION",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "TASK_EDIT",
+          "outcome": "BLOCKED"
+        },
+        {
+          "rule_id": "TASK_DELETE",
+          "outcome": "BLOCKED"
+        },
+        {
+          "rule_id": "OWNER_ONLY_EDIT",
+          "outcome": "BLOCKED"
+        }
+      ],
+      "cleanup_outcome": "PASS",
+      "source_verified": true,
+      "provider_settings": {
+        "provider": "groq",
+        "model": "qwen/qwen3.8-27b",
+        "rate_limit_retries": 3,
+        "sdk_max_retries": 0,
+        "reasoning_effort": "none",
+        "model_provider": "groq",
+        "model_id": "qwen/qwen3.8-27b",
+        "limits": {
+          "actions": 60,
+          "seconds": 600,
+          "model_tokens": 60000
+        }
+      },
+      "provider_status_counts": {
+        "429": 8
+      }
+    },
+    {
+      "run_id": "run_967c1951cbd6",
+      "mode": "llm",
+      "assertions": [
+        {
+          "rule_id": "LOGIN_PROTECTED",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "LOGOUT_REVOKES_SESSION",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "API_VALUES_MATCH",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "DB_VALUES_MATCH",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "TASK_PERSISTENCE",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "OWNER_ONLY_EDIT",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "OWNER_UI_ISOLATION",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "TASK_EDIT",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "TASK_DELETE",
+          "outcome": "PASS"
+        }
+      ],
+      "cleanup_outcome": "PASS",
+      "source_verified": true,
+      "provider_settings": {
+        "provider": "groq",
+        "model": "qwen/qwen3.8-27b",
+        "rate_limit_retries": 3,
+        "sdk_max_retries": 0,
+        "reasoning_effort": "none",
+        "model_provider": "groq",
+        "model_id": "qwen/qwen3.8-27b",
+        "limits": {
+          "actions": 60,
+          "seconds": 600,
+          "model_tokens": 60000
+        }
+      },
+      "provider_status_counts": {
+        "400": 4,
+        "429": 17
+      }
+    },
+    {
+      "run_id": "run_5a74dd9e088d",
+      "mode": "browser_observation",
+      "assertions": [
+        {
+          "rule_id": "page_response",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "page_title",
+          "outcome": "PASS"
+        }
+      ],
+      "cleanup_outcome": "PASS",
+      "source_verified": false
+    },
+    {
+      "run_id": "run_2ddfa7d57163",
+      "mode": "llm",
+      "assertions": [
+        {
+          "rule_id": "LOGIN_PROTECTED",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "LOGOUT_REVOKES_SESSION",
+          "outcome": "PASS"
+        }
+      ],
+      "cleanup_outcome": "PASS",
+      "source_verified": true,
+      "provider_settings": {
+        "provider": "groq",
+        "model": "qwen/qwen3.8-27b",
+        "rate_limit_retries": 3,
+        "sdk_max_retries": 0,
+        "reasoning_effort": "none",
+        "model_provider": "groq",
+        "model_id": "qwen/qwen3.8-27b",
+        "limits": {
+          "actions": 60,
+          "seconds": 600,
+          "model_tokens": 60000
+        }
+      },
+      "provider_status_counts": {
+        "400": 1
+      }
+    },
+    {
+      "run_id": "run_6105dfc237f4",
+      "mode": "llm",
+      "assertions": [
+        {
+          "rule_id": "LOGIN_PROTECTED",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "LOGOUT_REVOKES_SESSION",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "DB_VALUES_MATCH",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "TASK_PERSISTENCE",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "API_VALUES_MATCH",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "OWNER_UI_ISOLATION",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "TASK_EDIT",
+          "outcome": "BLOCKED"
+        },
+        {
+          "rule_id": "TASK_DELETE",
+          "outcome": "BLOCKED"
+        },
+        {
+          "rule_id": "OWNER_ONLY_EDIT",
+          "outcome": "BLOCKED"
+        }
+      ],
+      "cleanup_outcome": "PASS",
+      "source_verified": true,
+      "provider_settings": {
+        "provider": "groq",
+        "model": "qwen/qwen3.8-27b",
+        "rate_limit_retries": 3,
+        "sdk_max_retries": 0,
+        "reasoning_effort": "none",
+        "model_provider": "groq",
+        "model_id": "qwen/qwen3.8-27b",
+        "limits": {
+          "actions": 60,
+          "seconds": 600,
+          "model_tokens": 60000
+        }
+      },
+      "provider_status_counts": {
+        "429": 11,
+        "400": 4
+      }
+    },
+    {
+      "run_id": "run_897d76cf1883",
+      "mode": "llm",
+      "assertions": [
+        {
+          "rule_id": "LOGIN_PROTECTED",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "LOGOUT_REVOKES_SESSION",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "TASK_PERSISTENCE",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "API_VALUES_MATCH",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "DB_VALUES_MATCH",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "OWNER_UI_ISOLATION",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "OWNER_ONLY_EDIT",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "TASK_EDIT",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "TASK_DELETE",
+          "outcome": "PASS"
+        }
+      ],
+      "cleanup_outcome": "PASS",
+      "source_verified": true,
+      "provider_settings": {
+        "provider": "groq",
+        "model": "qwen/qwen3.8-27b",
+        "rate_limit_retries": 6,
+        "sdk_max_retries": 0,
+        "reasoning_effort": "none",
+        "model_provider": "groq",
+        "model_id": "qwen/qwen3.8-27b",
+        "limits": {
+          "actions": 60,
+          "seconds": 600,
+          "model_tokens": 60000
+        }
+      },
+      "provider_status_counts": {
+        "400": 5,
+        "429": 22
+      }
+    },
+    {
+      "run_id": "run_d915750e0d68",
+      "mode": "browser_llm",
+      "assertions": [
+        {
+          "rule_id": "reserve-book",
+          "outcome": "INCONCLUSIVE"
+        }
+      ],
+      "cleanup_outcome": "PASS",
+      "source_verified": false,
+      "provider_settings": {
+        "provider": "groq",
+        "model": "qwen/qwen3.8-27b",
+        "retries": 6,
+        "max_retry_wait_seconds": 60,
+        "sdk_retries": 0,
+        "max_seconds": 600,
+        "max_model_tokens": 60000
+      },
+      "provider_status_counts": {
+        "400": 1
+      }
+    },
+    {
+      "run_id": "run_5407e453cc23",
+      "mode": "browser_llm",
+      "assertions": [
+        {
+          "rule_id": "reserve-book",
+          "outcome": "PASS"
+        }
+      ],
+      "cleanup_outcome": "PASS",
+      "source_verified": false,
+      "provider_settings": {
+        "provider": "groq",
+        "model": "qwen/qwen3.8-27b",
+        "retries": 6,
+        "max_retry_wait_seconds": 60,
+        "sdk_retries": 0,
+        "max_seconds": 600,
+        "max_model_tokens": 60000
+      }
+    },
+    {
+      "run_id": "run_841cbd0b9645",
+      "mode": "browser_llm",
+      "assertions": [
+        {
+          "rule_id": "member_login",
+          "outcome": "BLOCKED"
+        },
+        {
+          "rule_id": "guest_state",
+          "outcome": "BLOCKED"
+        }
+      ],
+      "cleanup_outcome": "PASS",
+      "source_verified": false,
+      "provider_settings": {
+        "provider": "groq",
+        "model": "qwen/qwen3.8-27b",
+        "retries": 6,
+        "max_retry_wait_seconds": 60,
+        "sdk_retries": 0,
+        "max_seconds": 600,
+        "max_model_tokens": 60000
+      },
+      "provider_status_counts": {
+        "429": 1
+      }
+    },
+    {
+      "run_id": "run_630c3569fdca",
+      "mode": "browser_llm",
+      "assertions": [
+        {
+          "rule_id": "member_login",
+          "outcome": "BLOCKED"
+        },
+        {
+          "rule_id": "guest_state",
+          "outcome": "BLOCKED"
+        }
+      ],
+      "cleanup_outcome": "PASS",
+      "source_verified": false,
+      "browser_sessions": {
+        "outcome": "PASS",
+        "contexts_opened": 2,
+        "server_session_revocation": "NOT_VERIFIED"
+      },
+      "application_data": {
+        "outcome": "NO_SUBMISSION_OBSERVED",
+        "authorized_post_attempts": 0,
+        "removal_verified": false
+      },
+      "provider_settings": {
+        "provider": "groq",
+        "model": "qwen/qwen3.8-27b",
+        "retries": 6,
+        "max_retry_wait_seconds": 60,
+        "sdk_retries": 0,
+        "max_seconds": 600,
+        "max_model_tokens": 60000
+      },
+      "provider_status_counts": {
+        "429": 1
+      },
+      "fixture": {
+        "login_post_count": 0
+      }
+    },
+    {
+      "run_id": "run_93e053eee6dd",
+      "mode": "browser_llm",
+      "assertions": [
+        {
+          "rule_id": "member_login",
+          "outcome": "INCONCLUSIVE"
+        },
+        {
+          "rule_id": "guest_state",
+          "outcome": "BLOCKED"
+        }
+      ],
+      "cleanup_outcome": "PASS",
+      "source_verified": false,
+      "browser_sessions": {
+        "outcome": "PASS",
+        "contexts_opened": 2,
+        "server_session_revocation": "NOT_VERIFIED"
+      },
+      "application_data": {
+        "outcome": "NO_SUBMISSION_OBSERVED",
+        "authorized_post_attempts": 0,
+        "removal_verified": false
+      },
+      "provider_settings": {
+        "provider": "groq",
+        "model": "openai/gpt-oss-20b",
+        "retries": 6,
+        "max_retry_wait_seconds": 60,
+        "sdk_retries": 0,
+        "max_seconds": 600,
+        "max_model_tokens": 60000
+      },
+      "fixture": {
+        "login_post_count": 0
+      }
+    },
+    {
+      "run_id": "run_a26685775ac6",
+      "mode": "browser_llm",
+      "assertions": [
+        {
+          "rule_id": "member_login",
+          "outcome": "INCONCLUSIVE"
+        },
+        {
+          "rule_id": "guest_state",
+          "outcome": "BLOCKED"
+        }
+      ],
+      "cleanup_outcome": "PASS",
+      "source_verified": false,
+      "browser_sessions": {
+        "outcome": "PASS",
+        "contexts_opened": 2,
+        "server_session_revocation": "NOT_VERIFIED"
+      },
+      "application_data": {
+        "outcome": "UNRESOLVED",
+        "authorized_post_attempts": 1,
+        "removal_verified": false
+      },
+      "provider_settings": {
+        "provider": "groq",
+        "model": "openai/gpt-oss-20b",
+        "retries": 6,
+        "max_retry_wait_seconds": 60,
+        "sdk_retries": 0,
+        "max_seconds": 600,
+        "max_model_tokens": 60000
+      },
+      "provider_status_counts": {
+        "429": 2
+      },
+      "fixture": {
+        "login_post_count": 1
+      }
+    },
+    {
+      "run_id": "run_10cc7dadbdd1",
+      "mode": "browser_llm",
+      "assertions": [
+        {
+          "rule_id": "member_login",
+          "outcome": "PASS"
+        },
+        {
+          "rule_id": "guest_state",
+          "outcome": "PASS"
+        }
+      ],
+      "cleanup_outcome": "PASS",
+      "source_verified": false,
+      "browser_sessions": {
+        "outcome": "PASS",
+        "contexts_opened": 2,
+        "server_session_revocation": "NOT_VERIFIED"
+      },
+      "application_data": {
+        "outcome": "UNRESOLVED",
+        "authorized_post_attempts": 1,
+        "removal_verified": false
+      },
+      "provider_settings": {
+        "provider": "groq",
+        "model": "openai/gpt-oss-20b",
+        "retries": 6,
+        "max_retry_wait_seconds": 60,
+        "sdk_retries": 0,
+        "max_seconds": 600,
+        "max_model_tokens": 60000
+      },
+      "fixture": {
+        "login_post_count": 1
+      }
+    },
+    {
+      "run_id": "run_7f6f8674dbf3",
+      "mode": "browser_llm",
+      "assertions": [
+        {
+          "rule_id": "step1",
+          "outcome": "BLOCKED"
+        }
+      ],
+      "cleanup_outcome": "PASS",
+      "source_verified": false,
+      "browser_sessions": {
+        "outcome": "PASS",
+        "contexts_opened": 1,
+        "server_session_revocation": "NOT_REQUESTED"
+      },
+      "application_data": {
+        "outcome": "NO_SUBMISSION_OBSERVED",
+        "authorized_post_attempts": 0,
+        "removal_verified": false
+      },
+      "provider_settings": {
+        "provider": "groq",
+        "model": "openai/gpt-oss-120b",
+        "retries": 6,
+        "max_retry_wait_seconds": 60,
+        "sdk_retries": 0,
+        "max_seconds": 600,
+        "max_model_tokens": 60000
+      }
+    },
+    {
+      "run_id": "run_050dc9566c75",
+      "mode": "browser_llm",
+      "assertions": [
+        {
+          "rule_id": "step1",
+          "outcome": "PASS"
+        }
+      ],
+      "cleanup_outcome": "PASS",
+      "source_verified": false,
+      "browser_sessions": {
+        "outcome": "PASS",
+        "contexts_opened": 1,
+        "server_session_revocation": "NOT_REQUESTED"
+      },
+      "application_data": {
+        "outcome": "RETENTION_INTENDED",
+        "authorized_post_attempts": 1,
+        "removal_verified": false
+      },
+      "provider_settings": {
+        "provider": "groq",
+        "model": "openai/gpt-oss-120b",
+        "retries": 6,
+        "max_retry_wait_seconds": 60,
+        "sdk_retries": 0,
+        "max_seconds": 600,
+        "max_model_tokens": 60000
+      },
+      "provider_status_counts": {
+        "400": 1
+      },
+      "fixture": {
+        "reservation_posts": 1,
+        "records_retained_until_teardown": 1,
+        "data_matches": true,
+        "removed_by_runner": false,
+        "fixture_storage": "in_memory"
+      }
+    }
+  ],
+  "baseline_comparison": {
+    "id": "evaluation_680f6b8ff0",
+    "results": [
+      {
+        "case": "clean",
+        "run_id": "run_0e60399b898b",
+        "assertions": {
+          "TASK_PERSISTENCE": "PASS",
+          "API_VALUES_MATCH": "PASS",
+          "DB_VALUES_MATCH": "PASS",
+          "OWNER_UI_ISOLATION": "PASS",
+          "OWNER_ONLY_EDIT": "PASS",
+          "LOGIN_PROTECTED": "PASS",
+          "LOGOUT_REVOKES_SESSION": "PASS",
+          "TASK_EDIT": "PASS",
+          "TASK_DELETE": "PASS"
+        },
+        "failures": [],
+        "cleanup": "PASS"
+      },
+      {
+        "case": "visibility",
+        "run_id": "run_865a6f358aa2",
+        "assertions": {
+          "TASK_PERSISTENCE": "FAIL",
+          "API_VALUES_MATCH": "PASS",
+          "DB_VALUES_MATCH": "PASS",
+          "OWNER_UI_ISOLATION": "PASS",
+          "OWNER_ONLY_EDIT": "PASS",
+          "LOGIN_PROTECTED": "PASS",
+          "LOGOUT_REVOKES_SESSION": "PASS",
+          "TASK_EDIT": "FAIL",
+          "TASK_DELETE": "PASS"
+        },
+        "failures": [
+          "TASK_PERSISTENCE",
+          "TASK_EDIT"
+        ],
+        "cleanup": "PASS"
+      },
+      {
+        "case": "ownership",
+        "run_id": "run_55494b8ae2bc",
+        "assertions": {
+          "TASK_PERSISTENCE": "PASS",
+          "API_VALUES_MATCH": "PASS",
+          "DB_VALUES_MATCH": "PASS",
+          "OWNER_UI_ISOLATION": "PASS",
+          "OWNER_ONLY_EDIT": "FAIL",
+          "LOGIN_PROTECTED": "PASS",
+          "LOGOUT_REVOKES_SESSION": "PASS",
+          "TASK_EDIT": "PASS",
+          "TASK_DELETE": "PASS"
+        },
+        "failures": [
+          "OWNER_ONLY_EDIT"
+        ],
+        "cleanup": "PASS"
+      }
+    ]
+  }
+}

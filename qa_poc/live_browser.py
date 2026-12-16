@@ -49,17 +49,25 @@ class BrowserPresenter:
                 stamp = time.time()
                 if stamp - self.last_frame < 0.12:
                     return
-                self.last_frame = stamp
-                temp = self.stream_dir / "frame.tmp"
-                temp.write_bytes(base64.b64decode(event["data"]))
-                temp.replace(self.stream_dir / "frame.jpg")
-                (self.stream_dir / "frame.json").write_text(json.dumps({"captured_at": stamp}), encoding="utf-8")
+                self._publish_frame(base64.b64decode(event["data"]), stamp)
             except Exception:
                 pass
 
+        # A short or idle run may finish before Chromium emits a screencast frame.
+        if not (self.stream_dir / "frame.jpg").exists():
+            image = page.screenshot(type="jpeg", quality=70, timeout=5000,
+                                    mask=[page.locator('input[type="password"]')])
+            self._publish_frame(image, time.time())
         session.on("Page.screencastFrame", frame)
         session.send("Page.startScreencast", {"format": "jpeg", "quality": 70,
                      "maxWidth": 1440, "maxHeight": 900, "everyNthFrame": 2})
+
+    def _publish_frame(self, image, stamp):
+        temp = self.stream_dir / "frame.tmp"
+        temp.write_bytes(image)
+        temp.replace(self.stream_dir / "frame.jpg")
+        (self.stream_dir / "frame.json").write_text(json.dumps({"captured_at": stamp}), encoding="utf-8")
+        self.last_frame = stamp
 
     def attach(self, context):
         if self.visible:

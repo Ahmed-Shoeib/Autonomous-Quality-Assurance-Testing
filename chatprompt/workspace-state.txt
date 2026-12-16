@@ -1,0 +1,53 @@
+Pre-publication workspace inventory from repository root
+Branch: main
+Upstream: origin/main
+HEAD: 4ab0f34d9aaf04039aa9ecec7166ae699474e994 Implement cooperative QA agents and live web dashboard
+Origin: https://github.com/omarnegm11/Autonomous-Quality-Assurance-Testing.git
+
+ M = unstaged tracked edit, ?? = untracked. Transfer both categories.
+ M README.md
+ M qa_poc/agents.py
+ M qa_poc/cli.py
+ M qa_poc/config.py
+ M qa_poc/dashboard.py
+ M qa_poc/live_browser.py
+ M qa_poc/random_baseline.py
+ M qa_poc/rate_limits.py
+ M qa_poc/reporting.py
+ M qa_poc/schemas.py
+ M qa_poc/storage.py
+ M qa_poc/tools.py
+ M tests/test_dashboard.py
+ M tests/test_groq.py
+ M tests/test_integration.py
+ M tests/test_rate_limits.py
+ M tests/test_team_scheduling.py
+?? chatprompt/START_HERE.md
+?? chatprompt/completion-plan.md
+?? chatprompt/evidence-summary.json
+?? chatprompt/phase-a-progress.md
+?? chatprompt/phase-b-progress.md
+?? chatprompt/phase-c-progress.md
+?? chatprompt/remaining-work.md
+?? chatprompt/session-progress.md
+?? chatprompt/setup-on-new-laptop.md
+?? chatprompt/workspace-state.txt
+?? docs/phase-a-progress.md
+?? docs/phase-b-progress.md
+?? docs/phase-c-progress.md
+?? qa_poc/browser_actions.py
+?? qa_poc/browser_adapter.py
+?? qa_poc/browser_workflow.py
+?? qa_poc/contracts.py
+?? qa_poc/preflight.py
+?? qa_poc/runner.py
+?? qa_poc/task_adapter.py
+?? qa_poc/task_rules.py
+?? qa_poc/workflow_contracts.py
+?? tests/phase_c_sites.py
+?? tests/test_phase_a.py
+?? tests/test_phase_b.py
+?? tests/test_phase_c.py
+
+Ignored runtime files are excluded. See setup-on-new-laptop.md for export and replay.
+Transfer validation: a temporary clean checkout restored all 17 tracked changes and 26 untracked files. It contained no .env, .venv, .local or runs directory.

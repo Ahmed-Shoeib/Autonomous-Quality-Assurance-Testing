@@ -98,7 +98,7 @@ def test_real_three_build_comparison(tmp_path):
     cfg = Settings(runs_dir=tmp_path, app_url=free_app_url(), browser_headless=True)
     summary = evaluate(cfg, "baseline", 1)
     cases = {r["case"]: r for r in summary["results"]}
-    assert summary["actual_llm_execution"] == "PENDING_CREDENTIALS"
+    assert summary["actual_llm_execution"] == "NOT_REQUESTED"
     assert not cases["clean"]["failures"]
     assert all(o == "PASS" for o in cases["clean"]["assertions"].values())
     assert set(cases["visibility"]["failures"]) == {"TASK_PERSISTENCE", "TASK_EDIT"}
@@ -108,6 +108,7 @@ def test_real_three_build_comparison(tmp_path):
         folder = Path(case["report"]).parent
         data = json.loads((folder / "report.json").read_text())
         assert data["source_verified"]
+        assert data["llm_execution"] == "NOT_REQUESTED"
         for bug in data["bug_candidates"]:
             assert bug["behavioral_status"] == "CONFIRMED"
             source = bug["diagnosis"]["source"]

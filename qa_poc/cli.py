@@ -10,29 +10,21 @@ import httpx
 from sqlalchemy import create_engine, text
 from .baseline import run_baseline
 from .builds import build
-from .config import Settings
-from .reporting import report
+from .config import BrowserSettings, ModelBrowserSettings, Settings, model_api_key
 from .schemas import Blackboard
+from .runner import run_workflow
 from .storage import Store
-from .tools import BudgetExpired, ToolLayer
+from .task_adapter import TaskAdapter, register_task_plan
 
 
 def run_one(cfg, mode):
-    if mode == "llm" and (not cfg.llm_api_key.get_secret_value() or cfg.llm_model in ("", "YOUR_MODEL_ID")):
-        raise ValueError("Actual LLM agent execution is pending. Configure LLM_PROVIDER, LLM_MODEL and LLM_API_KEY; use --mode baseline to verify real tools without a model.")
+    if mode == "llm" and (not model_api_key(cfg) or cfg.llm_model in ("", "YOUR_MODEL_ID")):
+        raise ValueError("Actual LLM agent execution is pending. Configure LLM_PROVIDER, LLM_MODEL and GROQ_API_KEY or LLM_API_KEY; use --mode baseline to verify real tools without a model.")
     board = Blackboard(run_id=cfg.dashboard_run_id or "run_" + uuid4().hex[:12], mode=mode)
-    if cfg.workflow == "authentication":
-        board.target_rules = ["LOGIN_PROTECTED", "LOGOUT_REVOKES_SESSION"]
-    store = Store(cfg, board)
-    print(f"Run {board.run_id}; mode={mode}; evidence={store.folder}", flush=True)
-    report_path = (store.folder / "report.md").resolve()
-    report_path.write_text(f"# QA run {board.run_id}\n\nStatus: RUNNING. This is a placeholder; final checks and cleanup are written when the run ends.\n", encoding="utf-8")
-    print(f"Report (finalized when run ends): {report_path}", flush=True)
-    print(f"Browser: {'hidden' if cfg.browser_headless else 'visible with live cursor and typing'}", flush=True)
-    tools = ToolLayer(cfg, board, store)
-    interrupted = False
-    try:
-        tools.setup()
+    register_task_plan(board, cfg.workflow)
+    store = Store(cfg, board, initialize=False)
+
+    def execute(tools):
         if mode == "baseline":
             run_baseline(tools)
         elif mode == "random":
@@ -41,33 +33,9 @@ def run_one(cfg, mode):
         else:
             from .agents import Team
             Team(cfg, tools).run()
-    except KeyboardInterrupt:
-        interrupted = True
-        board.stop_reason = "Interrupted by user; cleanup performed"
-    except BudgetExpired as exc:
-        board.stop_reason = str(exc)
-    except Exception as exc:
-        board.stop_reason = f"Setup/run blocked: {type(exc).__name__}"
-        store.append("errors.jsonl", {"error_type": type(exc).__name__, "message": str(exc)[:1500]})
-    finally:
-        try:
-            cleanup = tools.cleanup()
-        except Exception as exc:
-            board.reservations.clear()
-            cleanup = {"outcome": "INCONCLUSIVE", "records": [], "reservations_released": True,
-                       "error_type": type(exc).__name__}
-            store.write("cleanup.json", cleanup)
-        result = report(board, store, cleanup)
-        store.engine.dispose()
-    counts = {name: sum(c["outcome"] == name for c in result["assertions"]) for name in ("PASS", "FAIL", "BLOCKED", "INCONCLUSIVE")}
-    print("Checks: " + ", ".join(f"{name}={count}" for name, count in counts.items()), flush=True)
-    print("Agents: " + ", ".join(f"{role}={activity['executed_actions']} tools"
-        for role, activity in result["agent_activity"].items()), flush=True)
-    print(f"Stop: {board.stop_reason}; cleanup={cleanup['outcome']}", flush=True)
-    print(f"Report: {report_path}", flush=True)
-    if interrupted:
-        raise KeyboardInterrupt
-    return result, store.folder
+
+    return run_workflow(board, store, lambda: TaskAdapter(cfg, board, store), execute,
+                        browser_headless=cfg.browser_headless)
 
 
 def evaluate(cfg, mode, repeats):
@@ -116,11 +84,19 @@ def evaluate(cfg, mode, repeats):
                     except subprocess.TimeoutExpired:
                         process.kill()
                         process.wait()
-    summary = {"evaluation_id": evaluation_id, "mode": mode, "actual_llm_execution": "ATTEMPTED" if mode == "llm" else "PENDING_CREDENTIALS",
+    summary = {"evaluation_id": evaluation_id, "mode": mode, "actual_llm_execution": "ATTEMPTED" if mode == "llm" else "NOT_REQUESTED",
                "results": results, "limits": {"actions": cfg.max_actions, "seconds": cfg.max_seconds, "model_tokens": cfg.max_model_tokens}}
     (folder / "comparison.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(f"Comparison: {folder / 'comparison.json'}")
     return summary
+
+
+def run_exit_code(result):
+    if (result["cleanup"]["outcome"] != "PASS"
+            or result["stop_reason"].startswith("Setup/run blocked")
+            or any(check["outcome"] in ("BLOCKED", "INCONCLUSIVE") for check in result["assertions"])):
+        return 2
+    return int(any(check["outcome"] == "FAIL" for check in result["assertions"]))
 
 
 def main():
@@ -129,6 +105,19 @@ def main():
     prepare = commands.add_parser("build")
     prepare.add_argument("kind", choices=("clean", "visibility", "ownership"))
     prepare.add_argument("--output", type=Path)
+    observe = commands.add_parser("observe", help="Run a browser-only observation and title assertion")
+    observe.add_argument("--url", required=True)
+    observe.add_argument("--objective", required=True)
+    observe.add_argument("--expect-title", required=True)
+    draft = commands.add_parser("plan-browser", help="Generate a browser plan for review")
+    draft.add_argument("request", type=Path)
+    draft.add_argument("output", type=Path)
+    execute_browser = commands.add_parser("run-browser", help="Execute a reviewed browser plan")
+    execute_browser.add_argument("plan", type=Path)
+    execute_browser.add_argument("--approve", action="store_true", required=True,
+                                 help="Confirm that the plan and test target have been reviewed")
+    execute_browser.add_argument("--credentials", type=Path,
+                                 help="Optional JSON mapping session names to username/password environment variable names")
     commands.add_parser("doctor")
     commands.add_parser("serve")
     dashboard = commands.add_parser("dashboard", help="Open the local QA control dashboard")
@@ -153,6 +142,31 @@ def main():
             import uvicorn
             uvicorn.run("qa_poc.dashboard:create_app", factory=True, host="127.0.0.1", port=args.port)
             return
+        if args.command == "observe":
+            from .browser_adapter import observe_target
+            from .contracts import TargetProfile
+            result, _ = observe_target(BrowserSettings(), TargetProfile(url=args.url),
+                                       args.objective, args.expect_title)
+            raise SystemExit(run_exit_code(result))
+        if args.command in {"plan-browser", "run-browser"}:
+            from .browser_workflow import draft_workflow, run_reviewed_workflow
+            from .workflow_contracts import ReviewedWorkflow, WorkflowRequest
+            browser_cfg = ModelBrowserSettings()
+            if args.command == "plan-browser":
+                draft_workflow(browser_cfg, WorkflowRequest.model_validate_json(args.request.read_text(encoding="utf-8")),
+                               args.output)
+                print(f"Review the plan before execution: {args.output}")
+                return
+            credentials = {}
+            if args.credentials:
+                refs = json.loads(args.credentials.read_text(encoding="utf-8"))
+                for session, aliases in refs.items():
+                    if set(aliases) != {"username", "password"} or any(not os.getenv(name) for name in aliases.values()):
+                        raise ValueError("Each credential mapping requires two configured environment variable names")
+                    credentials[session] = {alias: os.environ[name] for alias, name in aliases.items()}
+            plan = ReviewedWorkflow.model_validate_json(args.plan.read_text(encoding="utf-8"))
+            result, _ = run_reviewed_workflow(browser_cfg, plan, credentials=credentials)
+            raise SystemExit(run_exit_code(result))
         cfg = Settings()
         if getattr(args, "browser_headless", None) is not None:
             cfg = cfg.model_copy(update={"browser_headless": args.browser_headless})
@@ -177,19 +191,20 @@ def main():
                 with engine.connect() as conn:
                     print(f"{label}: PostgreSQL {conn.execute(text('SHOW server_version')).scalar_one()}, database={conn.execute(text('SELECT current_database()')).scalar_one()}")
                 engine.dispose()
-            print("LLM execution: CONFIGURED, not yet validated" if cfg.llm_api_key.get_secret_value() else "LLM execution: PENDING_CREDENTIALS")
+            print("LLM execution: CONFIGURED, not yet validated" if model_api_key(cfg) else "LLM execution: PENDING_CREDENTIALS")
         elif args.command == "serve":
             import uvicorn
             url = httpx.URL(cfg.app_url)
             uvicorn.run("qa_poc.server:create_app", factory=True, host=str(url.host), port=url.port or 8000)
         elif args.command == "run":
             result, _ = run_one(cfg, args.mode)
-            if any(c["outcome"] in ("BLOCKED", "INCONCLUSIVE") for c in result["assertions"]):
-                raise SystemExit(2)
+            exit_code = run_exit_code(result)
+            if exit_code:
+                raise SystemExit(exit_code)
         else:
             if not 1 <= args.repeats <= 10:
                 raise ValueError("Use 1..10 repeats")
-            if args.mode == "llm" and not cfg.llm_api_key.get_secret_value():
+            if args.mode == "llm" and not model_api_key(cfg):
                 raise ValueError("Actual LLM agent execution pending credentials")
             summary = evaluate(cfg, args.mode, args.repeats)
             if any(r["cleanup"] != "PASS" or any(o in ("BLOCKED", "INCONCLUSIVE") for o in r["assertions"].values()) for r in summary["results"]):

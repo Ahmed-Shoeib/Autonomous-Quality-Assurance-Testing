@@ -6,8 +6,10 @@ from langchain.chat_models import init_chat_model
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from langgraph.graph import END, START, StateGraph
 from playwright.sync_api import Error as PlaywrightError
-from .schemas import Decision, RULES
-from .tools import BudgetExpired, BrowserUnavailable
+from .config import model_api_key
+from .schemas import Decision
+from .runner import BudgetExpired
+from .task_adapter import BrowserUnavailable
 from .rate_limits import invoke_with_backoff
 
 GOALS = {
@@ -27,7 +29,7 @@ class LoopState(TypedDict, total=False):
 
 class Team:
     def __init__(self, cfg, tools):
-        if not cfg.llm_api_key.get_secret_value() or not cfg.llm_model or cfg.llm_model == "YOUR_MODEL_ID":
+        if not model_api_key(cfg) or not cfg.llm_model or cfg.llm_model == "YOUR_MODEL_ID":
             raise ValueError("LLM execution pending: configure LLM_PROVIDER, LLM_MODEL and LLM_API_KEY in .env")
         # External provider tracing is opt-in outside this PoC; local traces are sufficient.
         os.environ["LANGSMITH_TRACING"] = "false"
@@ -50,7 +52,7 @@ class Team:
                     "UI explorer: observe the login page once. API explorer: describe_endpoint once. "
                     "Auth/DB: inspect_session_status and verify_logout. Diagnosis: read summary and submit final review. "
                     "Investigate failures only within these authentication checks.")
-        options = {"api_key": cfg.llm_api_key.get_secret_value(), "temperature": 0,
+        options = {"api_key": model_api_key(cfg), "temperature": 0,
                    "max_tokens": 1000, "timeout": min(30, cfg.max_seconds), "max_retries": 0}
         if cfg.llm_base_url:
             # The native Groq SDK appends /openai/v1 itself. Accept the compatibility
@@ -78,7 +80,7 @@ class Team:
 
     def view(self, role):
         board = self.board
-        view = {"run_id": board.run_id, "rules": {key: RULES[key] for key in board.target_rules}, "remaining_role_goals": self.enabled().get(role, []),
+        view = {"run_id": board.run_id, "rules": board.rules, "remaining_role_goals": self.enabled().get(role, []),
             "records": board.records, "pending_checks": board.pending_checks,
             "assertions": {k: v.outcome.value for k, v in board.assertions.items()},
             "failures": board.failures, "diagnoses": {k: {"behavioral_status": v["behavioral_status"],

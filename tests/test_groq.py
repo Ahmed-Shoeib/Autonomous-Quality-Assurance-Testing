@@ -34,7 +34,9 @@ def test_native_groq_sends_single_tool_request_without_langchain_key(monkeypatch
 
         monkeypatch.setattr(agents, "init_chat_model", factory)
         board = Blackboard(run_id="groq-fixture", mode="test_double")
-        registry = ToolLayer.__new__(ToolLayer).registry
+        tool_layer = ToolLayer.__new__(ToolLayer)
+        tool_layer.cfg = SimpleNamespace(workflow="task_lifecycle")
+        registry = tool_layer.registry
         store = SimpleNamespace(write=lambda *args: None, append=lambda *args: None)
         tools = SimpleNamespace(board=board, store=store, registry=registry, probes={},
             observe_page=lambda: {"login_visible": True}, active_identity="user_a", remaining=lambda: 30)

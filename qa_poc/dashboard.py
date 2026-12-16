@@ -20,10 +20,10 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
-from sqlalchemy import create_engine, text
 
-from .builds import digest
-from .config import Settings
+from .preflight import verify_deployment
+from .config import Settings, model_api_key
+from .storage import EVIDENCE_DIRECTORIES
 
 ASSETS = Path(__file__).with_name("dashboard_assets")
 SECRETS = ("test_database_url", "verifier_database_url", "agent_state_database_url",
@@ -135,6 +135,8 @@ class Dashboard:
         result["id"] = project_id
         result["secrets_configured"] = {key: bool(stored["secrets"].get(key) or
             getattr(self.cfg, key).get_secret_value()) for key in SECRETS}
+        if result["llm_provider"] == "groq" and self.cfg.groq_api_key.get_secret_value():
+            result["secrets_configured"]["llm_api_key"] = True
         return result
 
     def save(self, project, project_id=None):
@@ -176,40 +178,9 @@ class Dashboard:
 
     def preflight(self, project_id):
         project, cfg = self.settings_for(project_id)
-        source = cfg.app_source.resolve()
-        manifest = read_json(source / "manifest.json")
-        if not manifest or digest(source) != manifest.get("source_digest"):
-            raise ValueError("Select an intact prepared source folder with manifest.json")
-        if project.source_version and project.source_version not in (manifest["source_commit"], manifest["app_version"], manifest["source_digest"]):
-            raise ValueError("Expected version does not match the selected source folder")
-        if project.mode == "llm" and not cfg.llm_api_key.get_secret_value():
+        if project.mode == "llm" and not model_api_key(cfg):
             raise ValueError("Add a model API key in Credentials before starting agents")
-        headers = {cfg.api_auth_header: cfg.api_auth_value.get_secret_value()} if cfg.api_auth_value.get_secret_value() else {}
-        with httpx.Client(timeout=5, headers=headers) as client:
-            response = client.get(cfg.app_url + "/version")
-            response.raise_for_status()
-            if response.json() != manifest:
-                raise ValueError("Website deployment and source version do not match")
-            response = client.get(cfg.api_spec_url)
-            response.raise_for_status()
-            paths = response.json().get("paths", {})
-            if not {"/api/login", "/api/tasks", "/api/tasks/{task_id}"}.issubset(paths):
-                raise ValueError("API specification does not support the selected task lifecycle workflow")
-            response = client.get(cfg.api_url + "/version")
-            response.raise_for_status()
-            if response.json() != manifest:
-                raise ValueError("API deployment and source version do not match")
-        for field in ("test_database_url", "agent_state_database_url", "verifier_database_url"):
-            engine = create_engine(getattr(cfg, field).get_secret_value(), connect_args={"connect_timeout": 5})
-            try:
-                with engine.connect() as conn:
-                    conn.execute(text("SELECT 1"))
-                    if field == "verifier_database_url":
-                        if conn.execute(text("SHOW default_transaction_read_only")).scalar_one() != "on":
-                            raise ValueError("Verifier connection must use a read-only role")
-                        conn.execute(text("SELECT id FROM tasks LIMIT 1"))
-            finally:
-                engine.dispose()
+        verify_deployment(cfg, project.source_version)
         return cfg
 
     def running(self):
@@ -433,7 +404,7 @@ def create_app(cfg=None, root=None):
         data = read_json(folder / "report.json")
         if not data:
             raise HTTPException(404, "Report is available when the run finishes")
-        refs = [str(path.relative_to(folder)).replace("\\", "/") for sub in ("screenshots", "api_evidence", "db_evidence", "source_evidence")
+        refs = [str(path.relative_to(folder)).replace("\\", "/") for sub in EVIDENCE_DIRECTORIES
                 for path in (folder / sub).glob("*") if path.is_file()]
         return {"report": data, "evidence": refs}
 
