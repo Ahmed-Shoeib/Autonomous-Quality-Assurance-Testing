@@ -52,6 +52,16 @@ class Team:
                     "UI explorer: observe the login page once. API explorer: describe_endpoint once. "
                     "Auth/DB: inspect_session_status and verify_logout. Diagnosis: read summary and submit final review. "
                     "Investigate failures only within these authentication checks.")
+        self.single_agent = getattr(cfg, "agent_layout", "specialists") == "single"
+        if self.single_agent:
+            first = self.messages["ui_explorer"][0].content
+            shared = [SystemMessage(content=(
+                "You are the single QA operator. Use the current tool stage and enabled goals. "
+                "All stages are handled by the same operator. Stage responsibilities: "
+                + " ".join(f"{role}: {goal}" for role, goal in GOALS.items())
+                + "\n" + first.split("\n", 1)[1]
+            ))]
+            self.messages = dict.fromkeys(GOALS, shared)
         options = {"api_key": model_api_key(cfg), "temperature": 0,
                    "max_tokens": 1000, "timeout": min(30, cfg.max_seconds), "max_retries": 0}
         if cfg.llm_base_url:
@@ -69,6 +79,7 @@ class Team:
         binding_options = {"parallel_tool_calls": False} if cfg.llm_provider == "groq" else {}
         self.models = {role: model.bind_tools(tools.registry(role, with_reason=True), **binding_options) for role in GOALS}
         tools.store.write("prompts.json", {"system_prompts": {role: messages[0].content for role, messages in self.messages.items()},
+            "agent_layout": "single" if self.single_agent else "specialists",
             "provider": cfg.llm_provider, "model": cfg.llm_model, "temperature": 0, "max_output_tokens": 1000,
             "reasoning_effort": getattr(cfg, "llm_reasoning_effort", ""),
             "sdk_max_retries": 0, "rate_limit_retries": getattr(cfg, "llm_rate_limit_retries", 3),
@@ -87,8 +98,11 @@ class Team:
                 "root_cause_status": v["root_cause_status"]} for k, v in board.diagnoses.items()}, "reservations": board.reservations,
             "messages": [m.model_dump() for m in board.messages[-1:]], "budgets": board.budgets,
             "source_verified": board.source_verified, "active_identity": self.tools.active_identity}
+        view["tool_stage"] = role
         view["agent_reviews"] = board.agent_reviews
-        view["instruction"] = "Work only on remaining_role_goals. Completed checks do not need repetition. Specialists alternate actions while the browser stays visible."
+        view["instruction"] = "Work only on remaining_role_goals. Completed checks do not need repetition."
+        if not self.single_agent:
+            view["instruction"] += " Specialists alternate actions while the browser stays visible."
         if role == "ui_explorer":
             try:
                 view["current_page"] = self.tools.observe_page()
@@ -100,7 +114,8 @@ class Team:
         if role == "diagnosis":
             view["failed_checks"] = {k: board.assertions[k].model_dump(mode="json") for k in board.failures}
         view["recent_actions"] = [{"tool": e["proposal"]["tool"], "arguments": e["proposal"]["arguments"],
-            "ok": e["result"]["ok"]} for e in board.action_history[-8:] if e["proposal"]["agent"] == role]
+                                  "ok": e["result"]["ok"]} for e in board.action_history[-8:]
+                                  if self.single_agent or e["proposal"]["agent"] == role]
         return view
 
     def choose(self, state):
@@ -115,6 +130,9 @@ class Team:
         for i, message in enumerate(history[:-1]):
             calls = getattr(message, "tool_calls", [])
             if len(calls) == 1 and isinstance(history[i + 1], ToolMessage) and history[i + 1].tool_call_id == calls[0]["id"]:
+                # Shared history still presents exchanges only from the active tool stage.
+                if getattr(self, "single_agent", False) and history[i + 1].artifact != role:
+                    continue
                 recent = [message, history[i + 1]]
         messages = [history[0], *recent, current]
         history.append(current)
@@ -151,7 +169,8 @@ class Team:
             arguments=arguments, reason=reason)
         self.tools.store.append("decisions.jsonl", {"decision": proposal.model_dump(), "tool_call_id": call["id"]})
         result = self.tools.execute(proposal, tool_call_id=call["id"])
-        self.messages[role].append(ToolMessage(content=result.model_dump_json(), tool_call_id=call["id"]))
+        self.messages[role].append(ToolMessage(content=result.model_dump_json(), tool_call_id=call["id"],
+                                               artifact=role if self.single_agent else None))
         return {"steps": state.get("steps", 0) + 1, "finished": not self.enabled().get(role)}
 
     def _specialist_graph(self):

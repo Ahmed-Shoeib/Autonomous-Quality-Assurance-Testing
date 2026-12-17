@@ -42,53 +42,77 @@ def evaluate(cfg, mode, repeats):
     evaluation_id = "evaluation_" + uuid4().hex[:10]
     folder = cfg.runs_dir / evaluation_id
     folder.mkdir(parents=True)
-    results = []
-    for repetition in range(repeats):
-        for kind in ("clean", "visibility", "ownership"):
-            source = build(kind, Path(".local/builds") / evaluation_id / f"{repetition}_{kind}").resolve()
-            env = os.environ.copy()
-            env["APP_SOURCE"] = str(source)
-            # Serialize deployments: same accounts, rules, DB and limits for each build.
-            app_url = httpx.URL(cfg.app_url)
-            log_path = folder / f"server_{repetition}_{kind}.log"
-            with log_path.open("w", encoding="utf-8") as output:
-                process = subprocess.Popen([sys.executable, "-m", "uvicorn", "qa_poc.server:create_app", "--factory",
-                    "--host", str(app_url.host), "--port", str(app_url.port or 80)], env=env, stdout=output, stderr=output,
-                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
-                try:
-                    for _ in range(100):
-                        if process.poll() is not None:
-                            raise RuntimeError(f"Backend failed to start: {log_path}")
-                        try:
-                            version = httpx.get(cfg.app_url + "/version", timeout=1)
-                            if version.status_code == 200:
-                                expected = json.loads((source / "manifest.json").read_text())
-                                if version.json() != expected:
-                                    raise RuntimeError("Port already serves a different application; stop it or change APP_URL")
-                                break
-                        except httpx.TransportError:
-                            pass
-                        time.sleep(0.2)
-                    else:
-                        raise RuntimeError("Backend startup timed out")
-                    print(f"\nEvaluator case={kind} repetition={repetition + 1}; label is not passed to agents", flush=True)
-                    result, report_folder = run_one(cfg.model_copy(update={"app_source": source, "random_seed": cfg.random_seed + repetition}), mode)
-                    results.append({"case": kind, "repetition": repetition + 1, "run_id": result["run_id"],
-                        "execution_mode": mode, "assertions": {c["rule_id"]: c["outcome"] for c in result["assertions"]},
-                        "failures": [b["rule_id"] for b in result["bug_candidates"]], "cleanup": result["cleanup"]["outcome"],
-                        "report": str(report_folder / "report.md"), "budgets_used": result["budgets_used"]})
-                finally:
-                    process.terminate()
-                    try:
-                        process.wait(timeout=10)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
-                        process.wait()
-    summary = {"evaluation_id": evaluation_id, "mode": mode, "actual_llm_execution": "ATTEMPTED" if mode == "llm" else "NOT_REQUESTED",
-               "results": results, "limits": {"actions": cfg.max_actions, "seconds": cfg.max_seconds, "model_tokens": cfg.max_model_tokens}}
-    (folder / "comparison.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    from .browser_workflow import retry_settings
+    from .experiments import write
+    results = [{"case": kind, "repetition": repetition + 1, "execution_mode": mode,
+                "status": "PLANNED", "seed": cfg.random_seed + repetition, "assertions": {}, "cleanup": None}
+               for repetition in range(repeats) for kind in ("clean", "visibility", "ownership")]
+    summary = {"evaluation_id": evaluation_id, "mode": mode,
+               "actual_llm_execution": "ATTEMPTED" if mode == "llm" else "NOT_REQUESTED",
+               "results": results, "agent_layout": cfg.agent_layout,
+               "settings": retry_settings(cfg),
+               "limits": {"actions": cfg.max_actions, "seconds": cfg.max_seconds, "model_tokens": cfg.max_model_tokens}}
+    comparison = folder / "comparison.json"
+    write(comparison, summary)
+    for row in results:
+        row["status"] = "STARTED"
+        write(comparison, summary)
+        started = time.monotonic()
+        try:
+            evaluate_task_case(cfg, mode, evaluation_id, folder, row)
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+            row.update(status="RUNNER_ERROR", error_type=type(exc).__name__)
+        except KeyboardInterrupt:
+            row.update(status="INTERRUPTED")
+            raise
+        finally:
+            row["elapsed_seconds"] = round(time.monotonic() - started, 3)
+            write(comparison, summary)
     print(f"Comparison: {folder / 'comparison.json'}")
     return summary
+
+
+def evaluate_task_case(cfg, mode, evaluation_id, folder, row):
+    kind, repetition = row["case"], row["repetition"]
+    source = build(kind, Path(".local/builds") / evaluation_id / f"{repetition - 1}_{kind}").resolve()
+    env = dict(os.environ, APP_SOURCE=str(source))
+    # Serialize deployments against the same application and agent stores.
+    app_url = httpx.URL(cfg.app_url)
+    log_path = folder / f"server_{repetition - 1}_{kind}.log"
+    with log_path.open("w", encoding="utf-8") as output:
+        process = subprocess.Popen([sys.executable, "-m", "uvicorn", "qa_poc.server:create_app", "--factory",
+            "--host", str(app_url.host), "--port", str(app_url.port or 80)], env=env, stdout=output, stderr=output,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+        try:
+            for _ in range(100):
+                if process.poll() is not None:
+                    raise RuntimeError("Backend failed to start; see the evaluator server log")
+                try:
+                    response = httpx.get(cfg.app_url + "/version", timeout=1)
+                    if response.status_code == 200:
+                        expected = json.loads((source / "manifest.json").read_text())
+                        if response.json() != expected:
+                            raise RuntimeError("Port already serves a different application")
+                        break
+                except httpx.TransportError:
+                    pass
+                time.sleep(0.2)
+            else:
+                raise RuntimeError("Backend startup timed out")
+            print(f"\nEvaluator case={kind} repetition={repetition}; label is not passed to agents", flush=True)
+            result, report_folder = run_one(cfg.model_copy(update={"app_source": source, "random_seed": row["seed"]}), mode)
+            row.update(status="REPORTED", run_id=result["run_id"],
+                       assertions={c["rule_id"]: c["outcome"] for c in result["assertions"]},
+                       failures=[b["rule_id"] for b in result["bug_candidates"]],
+                       cleanup=result["cleanup"]["outcome"], report=str(report_folder / "report.md"),
+                       budgets_used=result["budgets_used"])
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
 
 
 def run_exit_code(result):
@@ -118,6 +142,7 @@ def main():
                                  help="Confirm that the plan and test target have been reviewed")
     execute_browser.add_argument("--credentials", type=Path,
                                  help="Optional JSON mapping session names to username/password environment variable names")
+    execute_browser.add_argument("--verification", type=Path, help="Optional reviewed API, database, replay and cleanup profile")
     commands.add_parser("doctor")
     commands.add_parser("serve")
     dashboard = commands.add_parser("dashboard", help="Open the local QA control dashboard")
@@ -127,6 +152,7 @@ def main():
     for name in ("run", "evaluate"):
         command = commands.add_parser(name)
         command.add_argument("--mode", choices=("llm", "baseline", "random"), default="llm")
+        command.add_argument("--agent-layout", choices=("specialists", "single"), help="Task agent experiment arm")
         browser_options = command.add_mutually_exclusive_group()
         browser_options.add_argument("--headed", dest="browser_headless", action="store_false", help="Watch browser actions live")
         browser_options.add_argument("--headless", dest="browser_headless", action="store_true", help="Hide browser windows")
@@ -165,9 +191,16 @@ def main():
                         raise ValueError("Each credential mapping requires two configured environment variable names")
                     credentials[session] = {alias: os.environ[name] for alias, name in aliases.items()}
             plan = ReviewedWorkflow.model_validate_json(args.plan.read_text(encoding="utf-8"))
-            result, _ = run_reviewed_workflow(browser_cfg, plan, credentials=credentials)
+            from .deep_contracts import VerificationProfile
+            verification = (VerificationProfile.model_validate_json(args.verification.read_text(encoding="utf-8"))
+                            if args.verification else None)
+            result, _ = run_reviewed_workflow(browser_cfg, plan, credentials=credentials, verification=verification)
             raise SystemExit(run_exit_code(result))
         cfg = Settings()
+        if getattr(args, "agent_layout", None):
+            if args.mode != "llm":
+                raise ValueError("Agent layout applies to model-driven task runs")
+            cfg = cfg.model_copy(update={"agent_layout": args.agent_layout})
         if getattr(args, "browser_headless", None) is not None:
             cfg = cfg.model_copy(update={"browser_headless": args.browser_headless})
         if args.command == "report":

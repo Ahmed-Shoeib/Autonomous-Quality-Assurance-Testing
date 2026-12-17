@@ -1,5 +1,6 @@
 import json
 import re
+import time
 from uuid import uuid4
 from pathlib import Path
 from sqlalchemy import Column, MetaData, String, Table, Text, create_engine
@@ -50,7 +51,15 @@ class FileStore:
         temporary = path.with_name(f".shared_state.{uuid4().hex}.tmp")
         try:
             self.write(temporary.name, self.board.model_dump(mode="json"))
-            temporary.replace(path)
+            for attempt in range(5):
+                try:
+                    temporary.replace(path)
+                    break
+                except PermissionError as exc:
+                    # Windows readers can briefly deny replacement while polling state.
+                    if getattr(exc, "winerror", None) not in {5, 32, 33} or attempt == 4:
+                        raise
+                    time.sleep(0.01 * (2 ** attempt))
         finally:
             temporary.unlink(missing_ok=True)
 

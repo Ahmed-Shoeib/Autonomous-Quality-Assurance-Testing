@@ -31,6 +31,8 @@ class BrowserAdapter:
             else:
                 os.environ[key] = previous
         self.browser = self.playwright.chromium.launch(channel="chromium", headless=self.config.browser_headless)
+        if self.config.expected_chromium and self.browser.version != self.config.expected_chromium:
+            raise ValueError("Chromium version differs from the sealed evaluation")
 
     def setup(self):
         self.open_browser()

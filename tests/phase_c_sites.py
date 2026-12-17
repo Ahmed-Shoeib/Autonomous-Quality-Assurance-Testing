@@ -1,6 +1,7 @@
 """Local functional QA fixtures with independent native and JavaScript forms."""
 from collections import Counter
 from contextlib import contextmanager
+from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from urllib.parse import parse_qs
@@ -10,10 +11,10 @@ LIBRARY_HOME = """<title>Library</title><h1>Community Library</h1>
 <a href="/reservation">Reserve a book</a><a href="/signin">Member sign in</a><a href="/session">Session state</a>"""
 RESERVATION = """<title>Reservation</title><h1>Book reservation</h1>
 <form method="post" action="/reserve">
-<label>Reader name<input name="reader" required></label>
+<label>Reader name<input name="reader" required oninvalid="document.querySelector('#validation').textContent='Reader name is required'"></label>
 <label>Pickup branch<select name="branch"><option>Main</option><option>North</option></select></label>
 <label><input name="reminder" type="checkbox">Send reminder</label>
-<button type="submit">Confirm reservation</button></form>"""
+<button type="submit">Confirm reservation</button><p role="status" id="validation"></p></form>"""
 NATIVE_LOGIN = """<h1>Library sign in</h1>
 <form method="post" action="/login">
 <label>Member ID<input name="username"></label><label>PIN<input type="password" name="password"></label>
@@ -24,7 +25,8 @@ STUDIO = """<title>Studio</title><main><h1>Studio access</h1>
 <button type="button" id="send">Continue</button><p role="status" id="status"></p>
 <a href="/session">Session state</a></main><script>
 document.querySelector('#send').addEventListener('click', async () => {
-  const data = new URLSearchParams({username: email.value, password: pw.value});
+  const data = new URLSearchParams({username: document.querySelector('#email').value,
+                                    password: document.querySelector('#pw').value});
   const result = await fetch('/login', {method:'POST', body:data});
   setTimeout(() => { const p=document.createElement('p');p.setAttribute('role','status');
     p.textContent=result.ok?'Studio dashboard ready':'Sign in failed'; statusNode().replaceWith(p); }, 200);
@@ -34,7 +36,7 @@ function statusNode(){return document.querySelector('#status')}
 
 
 @contextmanager
-def functional_site(kind):
+def functional_site(kind, *, reservation_heading="Book reservation"):
     counts = Counter()
     submitted = []
 
@@ -53,7 +55,7 @@ def functional_site(kind):
             if self.path == "/":
                 return self.send_page(LIBRARY_HOME if kind == "library" else STUDIO)
             if self.path == "/reservation" and kind == "library":
-                return self.send_page(RESERVATION)
+                return self.send_page(RESERVATION.replace("Book reservation", reservation_heading))
             if self.path == "/signin" and kind == "library":
                 return self.send_page(NATIVE_LOGIN)
             if self.path == "/session":
@@ -65,8 +67,13 @@ def functional_site(kind):
             counts[self.path] += 1
             fields = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
             if self.path == "/reserve" and kind == "library":
+                if not fields.get("reader"):
+                    return self.send_page("<p>Reader name is required</p>", 422)
                 submitted.append(fields)
-                return self.send_page("<title>Confirmed</title><p>Reservation placed</p>")
+                branch = escape(fields.get("branch", ["Main"])[0])
+                reminder = "enabled" if "reminder" in fields else "disabled"
+                return self.send_page(f"<title>Confirmed</title><p>Reservation placed</p>"
+                                      f"<p>Pickup branch: {branch}</p><p>Reminder: {reminder}</p>")
             if self.path == "/login":
                 if fields != {"username": ["reader@example.test"], "password": ["demo-pass"]}:
                     return self.send_page("Login failed", 403)

@@ -1,4 +1,4 @@
-# Session progress through Phase C
+# Session progress through Phase D
 
 ## Implementation and evidence
 
@@ -8,7 +8,7 @@
 | B · Architecture | `contracts.py`, `schemas.py`, `task_adapter.py`, `task_rules.py`, `browser_adapter.py`, `storage.py`, `runner.py` and `reporting.py` established shared contracts, verified capabilities, an independent file store, task-tool compatibility, dynamic prerequisites and evidence-linked reports. The Chromium catalog case ran from a clean working directory without task credentials, databases or source. It also tested failed prerequisite behavior. Fixed dashboard discovery of browser evidence; directly verified historical and current reports. Full suite: 49 passes. |
 | C · Generic browser workflow | `workflow_contracts.py`, `browser_actions.py` and `browser_workflow.py` added semantic observations, per-observation references, approved UI actions, model planning and review, dependency-aware browser/authentication execution, deterministic verification, isolated browser sessions and bounded recovery. `cli.py` exposes `plan-browser` and `run-browser --approve`. `tests/phase_c_sites.py` and `tests/test_phase_c.py` cover native and JavaScript fixtures, successful workflows, failure/blocked outcomes, stale references, cancellation, no progress and uncertain POST without duplication. The last full integration-enabled suite after cleanup/reporting changes passed all 54 tests. |
 
-Read [Phase A](phase-a-progress.md), [Phase B](phase-b-progress.md) and [Phase C](phase-c-progress.md). These local copies correspond to `docs/phase-a-progress.md`, `docs/phase-b-progress.md` and `docs/phase-c-progress.md` in the repo. Older Phase A and B copy statements about generic capabilities refer to their checkpoints; Phase C supersedes those limits for browser planning and execution. Generic deeper checks remain pending.
+Read [Phase A](phase-a-progress.md), [Phase B](phase-b-progress.md) and [Phase C](phase-c-progress.md). These local copies correspond to `docs/phase-a-progress.md`, `docs/phase-b-progress.md` and `docs/phase-c-progress.md` in the repo. Older Phase A and B copy statements about generic capabilities refer to their checkpoints; Phase C supersedes those limits for browser planning and execution. [Phase D](phase-d-progress.md) records the delivered scope and deferred criteria.
 
 ## Key run outcomes
 
@@ -28,7 +28,20 @@ Manual plan corrections were confined to explicit submit permission for Studio's
 
 ## Verified boundaries and unresolved claims
 
-- The last 54-test suite was deterministic with real Chromium and PostgreSQL integration fixtures, independent of live provider runs. Expected seeded failures are intentional findings. Current non-LLM runs report `NOT_REQUESTED`; historical files retain their original labels. `pip check` and `git diff --check` passed.
+- The Phase C 54-test suite was deterministic with real Chromium and PostgreSQL integration fixtures, independent of live provider runs. Expected seeded failures are intentional findings. Current non-LLM runs report `NOT_REQUESTED`; historical files retain their original labels. `pip check` and `git diff --check` passed.
 - Closing the Studio contexts passed. Server-side session revocation is unverified, and application-data status is unresolved. The observed login POST establishes session activity. It provides no evidence of a business record. The library's business record was intentionally retained in the in-memory fixture. The runner did not issue removal.
 - Live provider evidence covers the named runs. It does not establish performance across the final benchmark, sustained quota, CAPTCHA/MFA automation, arbitrary websites, or generic API/database verification and replay. Generic dashboard plan controls remain future work.
-- Phase D implementation was not carried forward. Phase E is pending. See [remaining work](remaining-work.md).
+- Phase D reached its checkpoint. Phase E is planned and has not begun. See [remaining work](remaining-work.md).
+
+
+## Phase D closeout
+
+- Optional reviewed `run-browser --verification` profiles add deterministic API and PostgreSQL checks, typed evidence evaluators, bounded fresh-context replay, matching-source inspection and configured run-owned cleanup. See `qa_poc/deep_contracts.py`, `deep_verification.py`, `evaluators.py`, `replay.py` and `source_verification.py`.
+- The final suite passed 61 integration-enabled tests. Catalog and dispatch use unrelated schemas and PostgreSQL data models. Library supplies a third verified browser replay case. The original three-build comparison `evaluation_ee3b8e3680` passed with 9 clean passes, 7 passes and 2 expected visibility failures, 8 passes and 1 expected ownership failure, and cleanup on every build.
+- Live dispatch `run_a4e91da8f282` used Groq Qwen with three retries, a 60-second wait cap, no SDK retries, a 600-second run limit and 60,000 model tokens. Seven model tool calls matched browser execution. The UI/API/DB checks passed for the created record. The seeded display mismatch reproduced, with a reviewed source hint and matching version. Missing API data stayed inconclusive. One POST and one conditional cleanup request removed the owned record and preserved the unrelated one. Deterministic verifier/replay/cleanup evidence is separate from the live tool decisions. The run predates the final specialist-log labels and tracking artifact.
+- D4 repeat-auth/mutation replay, general OpenAPI conformance and independent causal verification remain outside the verified scope. Studio's historical server-session revocation remains unverified and application-data status unresolved. See [the acceptance reconciliation](phase-d-progress.md) and [Phase E execution plan](phase-e-execution.md).
+
+
+## Latest Phase E evidence
+
+See [development progress](../docs/phase-e-progress.md), the [benchmark procedure](../docs/phase-e-benchmark.md) and the [evidence pack draft](../docs/phase-e-evidence-pack.md). The older pilot, readiness pilot and live runs are local ignored artifacts. Transfer reviewed evidence separately from source and keep the evaluator inputs inaccessible to the runner. Phase E remains open.

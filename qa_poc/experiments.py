@@ -1,0 +1,345 @@
+"""Run a public experiment job or score completed runs offline.
+
+Runner jobs contain only a reviewed test request and execution settings.
+Scoring is a separate command. It never starts a browser or calls a model.
+"""
+import argparse
+import json
+import random
+import re
+import time
+from collections import Counter
+from pathlib import Path
+from typing import Annotated, Literal
+
+from pydantic import Field, JsonValue, model_validator
+
+from .browser_workflow import retry_settings, run_reviewed_workflow
+from .config import ModelBrowserSettings
+from .dashboard_workflows import BrowserLaunch
+from .evaluators import matches, observation_ready
+from .workflow_contracts import ActionName, BrowserAction, Contract
+
+OpaqueId = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,80}$")]
+Mode = Literal["fixed", "random", "llm"]
+
+
+class FixedAction(Contract):
+    step: OpaqueId
+    action: ActionName
+    label: str = ""
+    role: str = ""
+    data_key: str = ""
+    checked: bool = True
+
+
+class PublicJob(Contract):
+    trial: OpaqueId
+    mode: Mode
+    launch: BrowserLaunch
+    seed: int = 7
+    fixed: list[FixedAction] = Field(default_factory=list, max_length=60)
+
+    @model_validator(mode="after")
+    def validate_script(self):
+        if self.mode != "fixed" and self.fixed:
+            raise ValueError("Only the fixed comparator receives the reviewed action script")
+        if self.mode == "fixed" and not self.fixed:
+            raise ValueError("The fixed comparator needs a reviewed action script")
+        actions = {step.id: set(step.actions) for step in self.launch.plan.steps}
+        if any(item.action not in actions.get(item.step, ()) for item in self.fixed):
+            raise ValueError("Fixed actions must be permitted by the reviewed plan")
+        return self
+
+
+class FailureSignature(Contract):
+    observed: JsonValue
+    match: Literal["equals", "contains"] = "equals"
+
+
+class TrialTruth(Contract):
+    trial: OpaqueId
+    application: str = Field(min_length=1)
+    mode: Mode
+    variant: Literal["clean", "seeded"]
+    expected: dict[OpaqueId, Literal["PASS", "FAIL"]] = Field(min_length=1)
+    failure_signatures: dict[OpaqueId, FailureSignature] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def variable_matches_expected(self):
+        seeded = {key for key, outcome in self.expected.items() if outcome == "FAIL"}
+        if bool(seeded) != (self.variant == "seeded") or seeded != set(self.failure_signatures):
+            raise ValueError("Each seeded assertion requires an independently specified observed failure signature")
+        return self
+
+
+class GroundTruth(Contract):
+    trials: list[TrialTruth] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def unique_trials(self):
+        if len({row.trial for row in self.trials}) != len(self.trials):
+            raise ValueError("Trial identifiers must be unique")
+        return self
+
+
+class FixedChooser:
+    def __init__(self, actions):
+        self.by_step = {}
+        for item in actions:
+            self.by_step.setdefault(item.step, []).append(item)
+
+    def choose(self, browser, role, payload):
+        queue = self.by_step.get(payload["step_id"], [])
+        if not queue:
+            return None, None
+        item = queue.pop(0)
+        controls = [c for c in payload["observation"]["controls"]
+                    if c["label"] == item.label and (not item.role or c["role"] == item.role)]
+        if item.label and len(controls) != 1:
+            return None, None
+        return BrowserAction(action=item.action, ref=controls[0]["ref"] if item.label else "",
+                             data_key=item.data_key, checked=item.checked), None
+
+
+class SeededChooser:
+    def __init__(self, seed):
+        self.random = random.Random(seed)
+
+    def choose(self, browser, role, payload):
+        permitted = set(payload["actions"])
+        candidates = [BrowserAction(action=name) for name in ("navigate", "reload", "wait", "check") if name in permitted]
+        for control in payload["observation"]["controls"]:
+            if control["disabled"]:
+                continue
+            ref = control["ref"]
+            input_type = control["input_type"]
+            role = control["role"]
+            if role in {"link", "button"} and input_type != "submit" and "click" in permitted:
+                candidates.append(BrowserAction(action="click", ref=ref))
+            if role == "button" and "submit" in permitted:
+                candidates.append(BrowserAction(action="submit", ref=ref))
+            if role in {"checkbox", "radio", "switch"} and "toggle" in permitted:
+                candidates.append(BrowserAction(action="toggle", ref=ref, checked=not control["checked"]))
+            if role in {"textbox", "spinbutton"} and "fill" in permitted:
+                for key in payload["data_keys"]:
+                    if (input_type == "password") == (key == "password"):
+                        candidates.append(BrowserAction(action="fill", ref=ref, data_key=key))
+            if role == "combobox" and "select" in permitted:
+                candidates.extend(BrowserAction(action="select", ref=ref, data_key=key) for key in payload["data_keys"])
+        return (self.random.choice(candidates), None) if candidates else (None, None)
+
+
+def load(path):
+    return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
+def write(path, data):
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def run_public_job(job, cfg, manifest):
+    if manifest.exists():
+        raise ValueError("Use a new manifest path for each attempt")
+    job.launch.check_local_references()
+    started = time.monotonic()
+    row = {"trial": job.trial, "mode": job.mode, "seed": job.seed,
+           "settings": {**retry_settings(cfg), "max_actions": cfg.max_actions}, "status": "STARTED"}
+    write(manifest, row)
+    if job.mode == "fixed":
+        chooser = FixedChooser(job.fixed)
+    elif job.mode == "random":
+        chooser = SeededChooser(job.seed)
+    else:
+        chooser = None
+    try:
+        result, folder = run_reviewed_workflow(
+            cfg, job.launch.plan, verification=job.launch.verification,
+            credentials=job.launch.resolve_credentials(), chooser=chooser,
+            selection_label={"fixed": "browser_fixed", "random": "browser_random"}.get(job.mode),
+        )
+        row.update(run_id=result["run_id"], status="REPORTED")
+    except BaseException as exc:
+        row.update(status="RUNNER_ERROR", error_type=type(exc).__name__)
+        raise
+    finally:
+        row["elapsed_seconds"] = round(time.monotonic() - started, 3)
+        write(manifest, row)
+    return result, folder
+
+
+def backed_assertions(folder, report):
+    outcomes = {}
+    for check in report.get("assertions", []):
+        outcome = check["outcome"]
+        refs = check.get("evidence_refs", [])
+        if outcome in {"PASS", "FAIL"} and not (
+            refs and all((folder / ref).resolve().is_relative_to(folder) and (folder / ref).is_file() for ref in refs)
+        ):
+            outcome = "UNSUPPORTED_VERDICT"
+        outcomes[check["rule_id"]] = outcome
+    return outcomes
+
+
+def rescore_observations(job, folder, report, outcomes):
+    """Independently recompute conclusive assertions using approved expectations."""
+    steps = {step.id: step for step in job.launch.plan.steps}
+    profile = job.launch.verification
+    deep = {check.id: check for check in profile.checks} if profile else {}
+    result, actuals = dict(outcomes), {}
+    for recorded in report.get("assertions", []):
+        key = recorded["rule_id"]
+        if outcomes[key] not in {"PASS", "FAIL"}:
+            continue
+        try:
+            ref, = recorded["evidence_refs"]
+            if key in steps and ref.startswith("browser_evidence/"):
+                step = steps[key]
+                artifact = load(folder / ref)
+                if not observation_ready(step, artifact):
+                    raise ValueError("Readiness evidence missing")
+                actual = artifact[step.field]
+                passed = matches(step.expected, actual, step.match)
+            elif key in deep:
+                check = deep[key]
+                expected_prefix = "api_evidence/" if check.layer == "api" else "db_evidence/"
+                if not ref.startswith(expected_prefix):
+                    raise ValueError("Unexpected verification evidence type")
+                actual = load(folder / ref)["observed"]
+                passed = (actual["status"] == check.status and matches(check.expected, actual["value"], check.match)
+                          if check.layer == "api" else matches(check.expected, actual, check.match))
+            else:
+                raise ValueError("Unexpected assertion evidence")
+            result[key] = "PASS" if passed else "FAIL"
+            actuals[key] = actual
+        except (TypeError, KeyError, ValueError, OSError):
+            result[key] = "UNSUPPORTED_VERDICT"
+    return result, actuals
+
+
+def score(truth, manifest_dir, runs_dir, jobs_dir=None):
+    """Evaluate all prespecified trials including missing and blocked reports."""
+    known = {trial.trial: trial for trial in truth.trials}
+    manifests = {}
+    for path in sorted(manifest_dir.glob("*.json")):
+        entry = load(path)
+        if entry.get("trial") not in known:
+            raise ValueError("Attempt manifest does not match an evaluator trial")
+        trial = entry["trial"]
+        if trial in manifests:
+            raise ValueError("Assign each attempt a prespecified unique trial ID")
+        if entry["mode"] != known[trial].mode:
+            raise ValueError("Attempt mode differs from evaluator trial")
+        manifests[trial] = entry
+
+    rows = []
+    for trial in truth.trials:
+        manifest = manifests.get(trial.trial, {})
+        run = manifest.get("run_id", "")
+        folder = (runs_dir / run).resolve() if re.fullmatch(r"run_[a-f0-9]{12}", run) else None
+        if folder and not folder.is_relative_to(runs_dir.resolve()):
+            raise ValueError("Run folder escapes the artifact directory")
+        report = load(folder / "report.json") if folder and (folder / "report.json").is_file() else {}
+        if report and report["run_id"] != run:
+            raise ValueError("Run identifier does not match its manifest")
+        observed = backed_assertions(folder, report) if report else {}
+        actual = {check["rule_id"]: check.get("actual") for check in report.get("assertions", [])}
+        reported_outcomes = dict(observed)
+        if report and jobs_dir is not None:
+            job = PublicJob.model_validate(load(jobs_dir / (trial.trial + ".json")))
+            observed, actual = rescore_observations(job, folder, report, observed)
+        seeded = {key for key, outcome in trial.expected.items() if outcome == "FAIL"}
+        detected = {key for key, outcome in observed.items() if outcome == "FAIL"}
+        matched = {key for key in detected & seeded
+                   if matches(trial.failure_signatures[key].observed, actual[key], trial.failure_signatures[key].match)}
+        complete = (all(observed.get(key) == outcome for key, outcome in trial.expected.items())
+                    and detected == matched == seeded)
+        rows.append({
+            "trial": trial.trial, "application": trial.application, "mode": trial.mode, "variant": trial.variant,
+            "status": manifest.get("status", "MISSING"), "outcomes": observed, "correct_objective": complete,
+            "verdict_discrepancies": {key: reported_outcomes[key] for key, verdict in observed.items()
+                                      if reported_outcomes[key] != verdict},
+            "true_positives": len(matched), "false_positives": len(detected - matched),
+            "seeded_defects": len(seeded), "expected_assertions": len(trial.expected),
+            "conclusive_expected_assertions": sum(observed.get(k) in {"PASS", "FAIL"} for k in trial.expected),
+            "unverified_assertions": {key: observed.get(key, "MISSING") for key in trial.expected
+                                      if observed.get(key) not in {"PASS", "FAIL"}},
+            "stop_reason": report.get("stop_reason"),
+            "cleanup": report.get("cleanup", {}).get("outcome"), "elapsed_seconds": manifest.get("elapsed_seconds"),
+            "settings": manifest.get("settings"), "usage": report.get("budgets_used", {}),
+            "provider_events": provider_counts(folder) if report else {},
+        })
+    groups = {}
+    for mode in ("fixed", "random", "llm"):
+        group = [r for r in rows if r["mode"] == mode]
+        if group:
+            groups[mode] = metrics(group)
+            groups[mode]["by_application"] = {
+                app: metrics([r for r in group if r["application"] == app]) for app in sorted({r["application"] for r in group})
+            }
+    return {"trials": rows, "by_mode": groups}
+
+
+def provider_counts(folder):
+    path = folder / "provider_events.jsonl"
+    if not path.is_file():
+        return {}
+    return dict(Counter(str(json.loads(line).get("status", "unknown")) for line in path.read_text(encoding="utf-8").splitlines() if line))
+
+
+def metrics(rows):
+    clean = [r for r in rows if r["variant"] == "clean"]
+    tp = sum(r["true_positives"] for r in rows)
+    fp = sum(r["false_positives"] for r in rows)
+    defects = sum(r["seeded_defects"] for r in rows)
+    successes = sum(r["correct_objective"] for r in clean)
+    expected = sum(r["expected_assertions"] for r in rows)
+    covered = sum(r["conclusive_expected_assertions"] for r in rows)
+    return {
+        "trials": len(rows), "clean_attempts": len(clean), "clean_successes": successes,
+        "clean_completion": successes / len(clean) if clean else None, "true_positives": tp,
+        "false_positives": fp, "seeded_defects": defects, "defect_recall": tp / defects if defects else None,
+        "defect_precision": tp / (tp + fp) if tp + fp else None,
+        "expected_assertions": expected, "conclusive_expected_assertions": covered,
+        "assertion_coverage": covered / expected if expected else None,
+        "unverified_assertion_counts": dict(Counter(
+            outcome for row in rows for outcome in row["unverified_assertions"].values())),
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("run")
+    run.add_argument("job", type=Path)
+    run.add_argument("attempt_manifest", type=Path)
+    run.add_argument("--seal", type=Path)
+    evaluate = commands.add_parser("score")
+    evaluate.add_argument("truth", type=Path)
+    evaluate.add_argument("manifests", type=Path)
+    evaluate.add_argument("runs", type=Path)
+    evaluate.add_argument("output", type=Path)
+    evaluate.add_argument("--seal", type=Path)
+    args = parser.parse_args()
+    if args.command == "run":
+        cfg = ModelBrowserSettings()
+        if args.seal:
+            from .evaluation_freeze import verify_job
+            chromium = verify_job(args.seal, args.job, Path(__file__).resolve().parents[1], cfg)
+            cfg = cfg.model_copy(update={"expected_chromium": chromium})
+        run_public_job(PublicJob.model_validate(load(args.job)), cfg, args.attempt_manifest)
+    else:
+        jobs_dir = None
+        if args.seal:
+            from .evaluation_freeze import hash_file
+            receipt = load(args.truth.parent / "sealed-inputs.json")
+            if receipt["public_seal"] != hash_file(args.seal) or receipt["truth"] != hash_file(args.truth):
+                raise ValueError("Score inputs differ from the evaluator seal")
+            jobs_dir = args.seal.parent / "jobs"
+            if {path.stem: hash_file(path) for path in jobs_dir.glob("*.json")} != load(args.seal)["jobs"]:
+                raise ValueError("Scoring jobs differ from the reviewed seal")
+        write(args.output, score(GroundTruth.model_validate(load(args.truth)), args.manifests, args.runs, jobs_dir))
+
+
+if __name__ == "__main__":
+    main()

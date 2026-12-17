@@ -1,16 +1,20 @@
 """Isolated runner. Secrets arrive on stdin, never in process arguments or files."""
 import json
+from pathlib import Path
 import sys
 import threading
 import time
 from .cli import run_one
-from .config import Settings
+from .config import ModelBrowserSettings, Settings
+from .dashboard_workflows import BrowserLaunch
 
 
 def main():
     payload = json.loads(sys.stdin.readline())
-    cfg = Settings(**payload["settings"])
-    control = cfg.live_stream_dir
+    settings = payload["settings"]
+    is_browser = payload.get("kind") == "browser"
+    cfg = ModelBrowserSettings(**settings) if is_browser else Settings(**settings)
+    control = Path(settings["live_stream_dir"])
     finished = threading.Event()
     def heartbeat():
         while not finished.is_set():
@@ -19,7 +23,13 @@ def main():
     thread = threading.Thread(target=heartbeat, daemon=True)
     thread.start()
     try:
-        run_one(cfg, payload["mode"])
+        if is_browser:
+            from .browser_workflow import run_reviewed_workflow
+            launch = BrowserLaunch.model_validate(payload["launch"])
+            run_reviewed_workflow(cfg, launch.plan, credentials=launch.resolve_credentials(),
+                                  verification=launch.verification, run_id=settings["dashboard_run_id"])
+        else:
+            run_one(cfg, payload["mode"])
     finally:
         finished.set()
         thread.join(timeout=2)

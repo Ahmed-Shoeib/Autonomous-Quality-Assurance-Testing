@@ -2,7 +2,7 @@
 from enum import Enum
 from typing import Literal
 
-from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
 
 
 class Contract(BaseModel):
@@ -38,7 +38,7 @@ class TestObjective(Contract):
 class AssertionSpec(Contract):
     rule_id: str = Field(min_length=1)
     workflow_id: str = Field(min_length=1)
-    expected: str | int
+    expected: JsonValue
     observation_field: Literal["status", "title", "visible_text"] | None = None
     depends_on: tuple[str, ...] = ()
     required_capabilities: frozenset[Capability] = frozenset()
@@ -79,6 +79,7 @@ class PageObservation(Contract):
     status: int
     title: str
     visible_text: str
+    status_text: str = ""
     controls: list[PageControl] = Field(default_factory=list)
 
 

@@ -1,0 +1,181 @@
+import json
+import os
+import time
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from phase_c_sites import functional_site
+from qa_poc.config import ModelBrowserSettings
+from qa_poc.dashboard import create_app
+from test_phase_c import plan, step
+
+
+def config(tmp_path):
+    return ModelBrowserSettings(_env_file=None, runs_dir=tmp_path / "runs",
+                                browsers_path=Path(".local/browsers").resolve(), llm_api_key="fixture-model-key")
+
+
+def test_dashboard_browser_requires_approval_and_local_connection_references(tmp_path):
+    reviewed = plan("http://127.0.0.1:8200", [step("title", "Library", [], session="member", needs_login=True)],
+                    sessions=["member"])
+    data = {"plan": reviewed.model_dump(mode="json"), "approved": True}
+    with TestClient(create_app(config(tmp_path), tmp_path / "control")) as client:
+        assert client.get("/browser-workspace").status_code == 200
+        assert client.post("/api/browser/start", json={**data, "approved": False}).status_code == 422
+        assert client.post("/api/browser/start", json=data).status_code == 422
+        data["credentials"] = {"member": {"username": "GROQ_API_KEY", "password": "QA_BROWSER_TEST"}}
+        assert client.post("/api/browser/start", json=data).status_code == 422
+        data["credentials"]["member"]["username"] = "QA_BROWSER_MISSING_USER"
+        response = client.post("/api/browser/start", json=data)
+        assert response.status_code == 400
+        assert "fixture-model-key" not in response.text
+
+
+@pytest.mark.skipif(os.getenv("QA_INTEGRATION") != "1", reason="Requires real Chromium")
+def test_dashboard_browser_worker_completes_without_task_databases(tmp_path, monkeypatch):
+    from test_phase_e_mock import model_server
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    with functional_site("library") as (url, counts, _), model_server() as provider:
+        cfg = config(tmp_path).model_copy(update={"llm_provider": "openai", "llm_model": "fixture",
+                                                 "llm_base_url": provider + "/v1"})
+        with TestClient(create_app(cfg, tmp_path / "control")) as client:
+            client.get("/browser-workspace")
+            reviewed = plan(url, [step("title", "Community Library", [])])
+            draft = client.post("/api/browser/draft", json=reviewed.request.model_dump(mode="json"))
+            assert draft.status_code == 200
+            assert draft.json()["steps"][0]["expected"] == "Community Library"
+            start = client.post("/api/browser/start", json={"plan": draft.json(), "approved": True})
+            assert start.status_code == 200, start.text
+            run = start.json()["run_id"]
+            for _ in range(200):
+                snapshot = client.get(f"/api/runs/{run}").json()
+                if snapshot["status"] in {"COMPLETED", "INTERRUPTED"}:
+                    break
+                time.sleep(.15)
+            report = client.get(f"/api/runs/{run}/report")
+            assert report.status_code == 200, snapshot
+            assert report.json()["report"]["assertions"][0]["outcome"] == "PASS"
+            assert "fixture-model-key" not in report.text
+            assert counts["/reserve"] == 0
+
+
+def test_snapshot_replace_recovers_from_temporary_windows_reader(tmp_path, monkeypatch):
+    from qa_poc.schemas import Blackboard
+    from qa_poc.storage import FileStore
+
+    store = FileStore(tmp_path, Blackboard(run_id="test", mode="browser_scripted"))
+    replace = Path.replace
+    calls = []
+
+    def busy_once(self, destination):
+        calls.append(destination)
+        if len(calls) == 1:
+            error = PermissionError("sharing violation")
+            error.winerror = 32
+            raise error
+        return replace(self, destination)
+
+    monkeypatch.setattr(Path, "replace", busy_once)
+    store.save()
+    assert len(calls) == 2
+    assert (store.folder / "shared_state.json").is_file()
+
+def script_model(*actions):
+    queue = iter(actions)
+    def choose(payload):
+        name, label, aliases = next(queue)
+        ref = next((control["ref"] for control in payload["observation"]["controls"]
+                    if control["label"] == label), "")
+        assert not label or ref
+        return {"action": name, "ref": ref, **aliases}
+    return choose
+
+
+def collect_reviewed_run(tmp_path, provider, request):
+    cfg = config(tmp_path).model_copy(update={"llm_provider": "openai", "llm_model": "fixture",
+                                             "llm_base_url": provider + "/v1"})
+    with TestClient(create_app(cfg, tmp_path / "control")) as client:
+        client.get("/browser-workspace")
+        start = client.post("/api/browser/start", json=request)
+        assert start.status_code == 200, start.text
+        run = start.json()["run_id"]
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            snapshot = client.get(f"/api/runs/{run}").json()
+            if snapshot["status"] in {"COMPLETED", "INTERRUPTED"}:
+                break
+            time.sleep(.15)
+        response = client.get(f"/api/runs/{run}/report")
+        assert response.status_code == 200, snapshot
+        data = response.json()
+        for check in data["report"]["assertions"]:
+            for ref in check["evidence_refs"]:
+                assert client.get(f"/api/runs/{run}/artifacts/{ref}").status_code == 200
+        return data["report"]
+
+
+@pytest.mark.skipif(os.getenv("QA_INTEGRATION") != "1", reason="Requires Chromium")
+def test_dashboard_authentication_and_guest_isolation(tmp_path, monkeypatch):
+    from test_phase_e_mock import model_server
+
+    monkeypatch.setenv("QA_BROWSER_MEMBER_USER", "reader@example.test")
+    monkeypatch.setenv("QA_BROWSER_MEMBER_PASSWORD", "demo-pass")
+    choose = script_model(
+        ("fill", "Email address", {"data_key": "username"}),
+        ("fill", "Passphrase", {"data_key": "password"}),
+        *(("click", "Continue", {}),) * 4,
+        ("submit", "Continue", {}), ("wait", "", {}),
+        ("click", "Session state", {}), ("check", "", {}),
+    )
+    with functional_site("studio") as (url, counts, _), model_server(choose) as provider:
+        reviewed = plan(url, [step("member_login", "Studio dashboard ready", ["fill", "submit", "wait"],
+                                   session="member", needs_login=True,
+                                   gate={"field": "status_text", "match": "nonempty"}),
+                              step("guest_state", "Signed out", ["click"],
+                                   session="guest", depends_on=["member_login"])], sessions=["member", "guest"])
+        report = collect_reviewed_run(tmp_path, provider, {
+            "plan": reviewed.model_dump(mode="json"), "approved": True,
+            "credentials": {"member": {"username": "QA_BROWSER_MEMBER_USER", "password": "QA_BROWSER_MEMBER_PASSWORD"}},
+        })
+        assert {c["rule_id"]: c["outcome"] for c in report["assertions"]} == {"member_login": "PASS", "guest_state": "PASS"}
+        assert report["cleanup"]["browser_sessions"]["contexts_opened"] == 2
+        assert report["cleanup"]["browser_sessions"]["server_session_revocation"] == "NOT_VERIFIED"
+        assert counts["/login"] == 1
+        assert "demo-pass" not in json.dumps(report)
+
+
+@pytest.mark.skipif(os.getenv("QA_INTEGRATION") != "1", reason="Requires Chromium and PostgreSQL")
+def test_dashboard_full_stack_verification_and_cleanup(tmp_path, monkeypatch):
+    from sqlalchemy import create_engine
+    from qa_poc.config import Settings
+    from test_phase_d import application, source_bundle
+    from test_phase_e_mock import model_server
+
+    cfg = Settings()
+    monkeypatch.setenv("QA_VERIFIER_PHASE_E", cfg.verifier_database_url.get_secret_value())
+    engine = create_engine(cfg.test_database_url.get_secret_value(), connect_args={"connect_timeout": 5})
+    root = tmp_path / "source"
+    version = source_bundle(root, "dispatch")
+    choose = script_model(
+        ("click", "Service status", {}), ("check", "", {}), ("navigate", "", {}),
+        ("click", "Open request", {}), ("fill", "Test reference", {"data_key": "marker"}),
+        ("submit", "Save test request", {}), ("check", "", {}),
+    )
+    try:
+        with application("dispatch", engine, version) as (url, profile, counts, unrelated, owned), model_server(choose) as provider:
+            profile["database_url_env"] = "QA_VERIFIER_PHASE_E"
+            profile["source"] = {"root": str(root), "version_path": "/version",
+                                 "manifest_sha256": version["manifest_sha256"], "hints": {"service": "ui"}}
+            reviewed = plan(url, [step("service", "Service is available", ["click"]),
+                                  step("created", "Request saved", ["navigate", "click", "fill", "submit"])])
+            report = collect_reviewed_run(tmp_path, provider, {"plan": reviewed.model_dump(mode="json"), "approved": True,
+                                                               "verification": profile})
+            checks = {c["rule_id"]: c["outcome"] for c in report["assertions"]}
+            assert [checks[c] for c in ("service", "created", "api_value", "db_value", "missing_field")] == [
+                "FAIL", "PASS", "PASS", "PASS", "INCONCLUSIVE"]
+            assert report["source_verified"] and report["cleanup"]["application_data"]["removal_verified"]
+            assert counts == {"post": 1, "delete": 1} and unrelated() is not None and owned() is None
+    finally:
+        engine.dispose()

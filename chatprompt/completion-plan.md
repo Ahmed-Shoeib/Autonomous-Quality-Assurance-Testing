@@ -6,7 +6,7 @@ The project began as a four-specialist QA team for an authenticated task applica
 
 The browser scope includes multipage and JavaScript applications, standard controls, configured login forms, navigation, validation, asynchronously rendered content, filtering, CRUD and persistence checks. REST and read-only PostgreSQL are the deeper verification targets. External MFA, CAPTCHA, canvas-only interactions, real payments and irreversible production transactions are outside the guarantee. The project should stay a local, controlled QA system.
 
-The initial proposal's five objectives remain binding for this plan: functional workflow testing, four cooperating specialists, UI/API/DB verification, reproducible evidence and source-supported findings, and comparative experiments. Preserve the existing reference application and its history. A–C are complete at their checkpoints. Phase C's generic interface is CLI-first; the dashboard displays its artifacts, with generic start/review controls deferred to E1. Dedicated generic cross-layer verification, replay and reconciliation remain D. Optional single-agent comparison measures the value of the four-specialist design rather than adding artificial specialists; the original E5 plan includes that experiment.
+The initial proposal's five objectives remain binding for this plan: functional workflow testing, four cooperating specialists, UI/API/DB verification, reproducible evidence and source-supported findings, and comparative experiments. Preserve the existing reference application and its history. A–C are complete at their checkpoints. Phase C's generic interface is CLI-first; the dashboard displays its artifacts, with generic start/review controls deferred to E1. Phase D delivered the scoped generic cross-layer checks, fresh-context replay and run-owned reconciliation described in its acceptance record. Optional single-agent comparison measures the value of the four-specialist design rather than adding artificial specialists; the original E5 plan includes that experiment.
 
 Lecture 1 slide 2 gives the final project 50% of the course mark and describes building an agent for a real task. No detailed rubric, deadline, availability roster or grading threshold was supplied. The initial project deck and Lectures 1–5 were reviewed as reference material through embedded slide text; visual-only slides were not independently verified. The mapping is PEAS and observable performance (Lecture 1), layered observation/tool actions and state (Lecture 2), shared blackboard and centralized coordination (Lecture 3), and dependency/resource coordination (Lecture 4). Lecture 5 does not require adding swarm algorithms. Keep four meaningful specialists, and explain the difference between in-run adaptation, deterministic scheduling, and learning. These thresholds are proposed engineering criteria accepted by the user for planning.
 
@@ -55,7 +55,7 @@ The C checkpoint is a reviewed live plan on an unfamiliar site with meaningful i
 | D5 | P1 · D4 · 2–4d H | Optional read-only source inventory/version binding. Show grounded findings on two applications, block mismatches and preserve unconfirmed status without support. |
 | D6 | P1 · B2/C2/D1 · 2–4d H | Track run-owned business records, safely reconcile uncertain mutations and run configured cleanup. Preserve unrelated data and report unresolved results honestly. |
 
-D checkpoint: execute an unfamiliar full-stack workflow with UI/API/DB evidence and a supported diagnosis. Prove generic configuration across unrelated applications, not just the bundled adapter. Detailed acceptance and sequencing are in [remaining work](remaining-work.md).
+D checkpoint: execute an unfamiliar full-stack workflow with UI/API/DB evidence and a supported diagnosis. Prove generic configuration across unrelated applications, not just the bundled adapter. Verified scope and deferred criteria are in [Phase D progress](phase-d-progress.md).
 
 ### E · Dashboard, evaluation and integration — pending
 
@@ -68,6 +68,8 @@ D checkpoint: execute an unfamiliar full-stack workflow with UI/API/DB evidence 
 | E5 | P2 · D4/E2/E4 · 4–7d H | Repeated real-model evidence and single-agent comparison. Publish per-scenario data, including blocked runs and negative findings. |
 | E6 | P2 · all essential tasks · 3–5d M | Final integration and regression, CI checks, failure injection and second-machine setup. All required checks and thresholds pass, with ground-truth reconciliation. |
 | E7 | P2 · E5/E6 · 2–4d M | Final architecture, PEAS, setup, experimental results, limits and contribution record. Demonstrate unfamiliar target, real defect, cooperation, recovery and report; all members can defend the design. |
+
+The [Phase E execution plan](phase-e-execution.md) expands these tasks, including independent ground truth, provenance and integration gates.
 
 Original budget A 4–7, B 9–15, C 18–29, D 15–27 and E 22–38 person-days, total 68–116. These figures are planning estimates, not effort already spent.
 

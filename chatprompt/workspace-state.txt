@@ -1,53 +1,61 @@
-Pre-publication workspace inventory from repository root
+﻿Phase E development validation. The release remains unsealed.
 Branch: main
 Upstream: origin/main
-HEAD: 4ab0f34d9aaf04039aa9ecec7166ae699474e994 Implement cooperative QA agents and live web dashboard
-Origin: https://github.com/omarnegm11/Autonomous-Quality-Assurance-Testing.git
+Base HEAD: f9d0e97f453fe7e34e96d4bbfaf1da40b0e722a2
 
- M = unstaged tracked edit, ?? = untracked. Transfer both categories.
+Transfer both tracked edits and untracked source or documentation.
+ M = unstaged tracked edit, ?? = untracked.
  M README.md
+ M chatprompt/START_HERE.md
+ M chatprompt/completion-plan.md
+ M chatprompt/evidence-summary.json
+ M chatprompt/remaining-work.md
+ M chatprompt/session-progress.md
+ M chatprompt/setup-on-new-laptop.md
+ M chatprompt/workspace-state.txt
+ M docs/phase-c-progress.md
  M qa_poc/agents.py
+ M qa_poc/browser_actions.py
+ M qa_poc/browser_adapter.py
+ M qa_poc/browser_workflow.py
  M qa_poc/cli.py
  M qa_poc/config.py
+ M qa_poc/contracts.py
  M qa_poc/dashboard.py
- M qa_poc/live_browser.py
- M qa_poc/random_baseline.py
- M qa_poc/rate_limits.py
+ M qa_poc/dashboard_assets/index.html
+ M qa_poc/dashboard_worker.py
  M qa_poc/reporting.py
- M qa_poc/schemas.py
  M qa_poc/storage.py
- M qa_poc/tools.py
- M tests/test_dashboard.py
- M tests/test_groq.py
- M tests/test_integration.py
- M tests/test_rate_limits.py
- M tests/test_team_scheduling.py
-?? chatprompt/START_HERE.md
-?? chatprompt/completion-plan.md
-?? chatprompt/evidence-summary.json
-?? chatprompt/phase-a-progress.md
-?? chatprompt/phase-b-progress.md
-?? chatprompt/phase-c-progress.md
-?? chatprompt/remaining-work.md
-?? chatprompt/session-progress.md
-?? chatprompt/setup-on-new-laptop.md
-?? chatprompt/workspace-state.txt
-?? docs/phase-a-progress.md
-?? docs/phase-b-progress.md
-?? docs/phase-c-progress.md
-?? qa_poc/browser_actions.py
-?? qa_poc/browser_adapter.py
-?? qa_poc/browser_workflow.py
-?? qa_poc/contracts.py
-?? qa_poc/preflight.py
-?? qa_poc/runner.py
-?? qa_poc/task_adapter.py
-?? qa_poc/task_rules.py
-?? qa_poc/workflow_contracts.py
-?? tests/phase_c_sites.py
-?? tests/test_phase_a.py
-?? tests/test_phase_b.py
-?? tests/test_phase_c.py
+ M qa_poc/workflow_contracts.py
+ M tests/phase_c_sites.py
+ M tests/test_agent_loop.py
+?? chatprompt/phase-d-progress.md
+?? chatprompt/phase-e-execution.md
+?? docs/phase-d-progress.md
+?? docs/phase-e-benchmark.md
+?? docs/phase-e-evidence-pack.md
+?? docs/phase-e-matrix.json
+?? docs/phase-e-progress.md
+?? qa_poc/dashboard_assets/browser.css
+?? qa_poc/dashboard_assets/browser.html
+?? qa_poc/dashboard_assets/browser.js
+?? qa_poc/dashboard_workflows.py
+?? qa_poc/deep_contracts.py
+?? qa_poc/deep_verification.py
+?? qa_poc/evaluation_freeze.py
+?? qa_poc/evaluators.py
+?? qa_poc/experiments.py
+?? qa_poc/replay.py
+?? qa_poc/source_verification.py
+?? scripts/phase_e_dashboard_smoke.py
+?? scripts/phase_e_pilot.py
+?? tests/phase_e_sites.py
+?? tests/test_dashboard_browser.py
+?? tests/test_evaluation_freeze.py
+?? tests/test_experiments.py
+?? tests/test_phase_d.py
+?? tests/test_phase_e_mock.py
+?? tests/test_phase_e_targets.py
 
-Ignored runtime files are excluded. See setup-on-new-laptop.md for export and replay.
-Transfer validation: a temporary clean checkout restored all 17 tracked changes and 26 untracked files. It contained no .env, .venv, .local or runs directory.
+Ignored runtime files are excluded. See setup-on-new-laptop.md for patch and archive transfer.
+Keep private evaluator inputs, credentials and runtime state separate from the runner.

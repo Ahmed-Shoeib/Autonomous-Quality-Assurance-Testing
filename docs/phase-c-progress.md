@@ -97,3 +97,5 @@ The follow-up `QA_INTEGRATION=1` suite passed all 54 cases. The Chromium tests v
 - Studio closed both browser contexts. Server-side session revocation remains unverified and application-data status remains unresolved. The login POST established authentication session state. It provides no evidence that a business record was created or needs deletion.
 - The library fixture confirmed that one reservation was intentionally retained in memory until fixture teardown. Browser closure and reservation disposition are recorded separately.
 - Generic API and database verification, reusable replay, source-supported diagnosis and application-data reconciliation are outside the Phase C closeout. The earlier failed and blocked attempts remain linked above.
+
+See [Phase D progress](phase-d-progress.md) for later cross-layer verification and cleanup.

@@ -661,5 +661,237 @@
         "cleanup": "PASS"
       }
     ]
+  },
+  "phase_d": {
+    "integration_tests_passed": 61,
+    "live": {
+      "id": "run_a4e91da8f282",
+      "mode": "browser_llm",
+      "provider": {
+        "provider": "groq",
+        "model": "qwen/qwen3.8-27b",
+        "retries": 3,
+        "max_retry_wait_seconds": 60,
+        "sdk_retries": 0,
+        "max_seconds": 600,
+        "max_model_tokens": 60000
+      },
+      "assertions": {
+        "service": "FAIL",
+        "created": "PASS",
+        "api_value": "PASS",
+        "db_value": "PASS",
+        "missing_field": "INCONCLUSIVE"
+      },
+      "source_verified": true,
+      "observed_replay": "REPRODUCED",
+      "source_cause_classification": "LIKELY",
+      "app_cleanup": "REMOVED",
+      "matched_model_calls": 7,
+      "provider_status_counts": {
+        "400": 2
+      }
+    },
+    "baseline_comparison": {
+      "id": "evaluation_ee3b8e3680",
+      "results": [
+        {
+          "case": "clean",
+          "run_id": "run_0b1b4341767e",
+          "assertions": {
+            "TASK_PERSISTENCE": "PASS",
+            "API_VALUES_MATCH": "PASS",
+            "DB_VALUES_MATCH": "PASS",
+            "OWNER_UI_ISOLATION": "PASS",
+            "OWNER_ONLY_EDIT": "PASS",
+            "LOGIN_PROTECTED": "PASS",
+            "LOGOUT_REVOKES_SESSION": "PASS",
+            "TASK_EDIT": "PASS",
+            "TASK_DELETE": "PASS"
+          },
+          "failures": [],
+          "cleanup": "PASS"
+        },
+        {
+          "case": "visibility",
+          "run_id": "run_d58482ea4ee0",
+          "assertions": {
+            "TASK_PERSISTENCE": "FAIL",
+            "API_VALUES_MATCH": "PASS",
+            "DB_VALUES_MATCH": "PASS",
+            "OWNER_UI_ISOLATION": "PASS",
+            "OWNER_ONLY_EDIT": "PASS",
+            "LOGIN_PROTECTED": "PASS",
+            "LOGOUT_REVOKES_SESSION": "PASS",
+            "TASK_EDIT": "FAIL",
+            "TASK_DELETE": "PASS"
+          },
+          "failures": [
+            "TASK_PERSISTENCE",
+            "TASK_EDIT"
+          ],
+          "cleanup": "PASS"
+        },
+        {
+          "case": "ownership",
+          "run_id": "run_454ae9d7dd1f",
+          "assertions": {
+            "TASK_PERSISTENCE": "PASS",
+            "API_VALUES_MATCH": "PASS",
+            "DB_VALUES_MATCH": "PASS",
+            "OWNER_UI_ISOLATION": "PASS",
+            "OWNER_ONLY_EDIT": "FAIL",
+            "LOGIN_PROTECTED": "PASS",
+            "LOGOUT_REVOKES_SESSION": "PASS",
+            "TASK_EDIT": "PASS",
+            "TASK_DELETE": "PASS"
+          },
+          "failures": [
+            "OWNER_ONLY_EDIT"
+          ],
+          "cleanup": "PASS"
+        }
+      ]
+    }
+  },
+  "phase_e": {
+    "status": "development_checks_passed_final_evaluation_pending",
+    "progress": "docs/phase-e-progress.md",
+    "matrix": "docs/phase-e-matrix.json",
+    "candidate_digest": "0a85290f32ec486f8e0ad01fefe14eaad578c401e2f924a1b2d603a9eed62581",
+    "provider": {
+      "name": "groq",
+      "model": "qwen/qwen3.8-27b",
+      "reasoning_effort": "none",
+      "retries": 3,
+      "max_retry_wait_seconds": 60,
+      "sdk_retries": 0,
+      "max_seconds": 600,
+      "max_actions": 60,
+      "max_model_tokens": 60000
+    },
+    "readiness_pilot": {
+      "kind": "development",
+      "original_inventory_miss": "run_62a31617f76d",
+      "original_random_false_positives": 4,
+      "rerun_inventory_detected": "run_79b909f060c4",
+      "fixed": {
+        "clean_passed": 2,
+        "seeded_detected": 2,
+        "false_positives": 0,
+        "inconclusive": 0
+      },
+      "random": {
+        "clean_passed": 1,
+        "seeded_detected": 1,
+        "false_positives": 0,
+        "inconclusive": 2
+      },
+      "llm": {
+        "clean_passed": 2,
+        "seeded_detected": 2,
+        "false_positives": 0,
+        "inconclusive": 0
+      },
+      "per_mode": {
+        "clean_trials": 2,
+        "seeded_trials": 2
+      }
+    },
+    "dashboard_live": [
+      {
+        "run_id": "run_d9e1d9103da2",
+        "fixture": "studio",
+        "outcomes": [
+          "INCONCLUSIVE",
+          "BLOCKED"
+        ],
+        "model_calls_linked": 7,
+        "provider_events": {
+          "400": 1
+        }
+      },
+      {
+        "run_id": "run_e8a0da6091f4",
+        "fixture": "booking",
+        "outcomes": [
+          "PASS",
+          "INCONCLUSIVE",
+          "BLOCKED",
+          "BLOCKED",
+          "BLOCKED"
+        ],
+        "model_calls_linked": 8,
+        "provider_events": {
+          "400": 2,
+          "429": 9
+        }
+      },
+      {
+        "run_id": "run_097cba384c81",
+        "fixture": "studio",
+        "outcomes": [
+          "PASS",
+          "PASS"
+        ],
+        "model_calls_linked": 7,
+        "provider_events": {},
+        "server_session_revocation": "NOT_VERIFIED",
+        "application_data": "UNRESOLVED"
+      },
+      {
+        "run_id": "run_e2045c8080b9",
+        "fixture": "booking",
+        "outcomes": [
+          "PASS",
+          "PASS",
+          "PASS",
+          "PASS",
+          "PASS"
+        ],
+        "model_calls_linked": 7,
+        "provider_events": {
+          "400": 1,
+          "429": 6
+        },
+        "owned_record_removed": true,
+        "unrelated_record_preserved": true
+      }
+    ],
+    "pending": [
+      "Independent portal and oracle ownership",
+      "Private trial jobs and verified evaluator isolation",
+      "Release seal and final repeated comparisons",
+      "Second laptop reproducibility and final academic evidence pack"
+    ],
+    "local_regression": {
+      "tests_passed": 79,
+      "three_build_id": "evaluation_2cc11b7a84",
+      "three_builds": [
+        {
+          "case": "clean",
+          "run_id": "run_aae11f193a49",
+          "failures": [],
+          "cleanup": "PASS"
+        },
+        {
+          "case": "visibility",
+          "run_id": "run_f59f49175c03",
+          "failures": [
+            "TASK_PERSISTENCE",
+            "TASK_EDIT"
+          ],
+          "cleanup": "PASS"
+        },
+        {
+          "case": "ownership",
+          "run_id": "run_442a5f6ed756",
+          "failures": [
+            "OWNER_ONLY_EDIT"
+          ],
+          "cleanup": "PASS"
+        }
+      ]
+    }
   }
 }

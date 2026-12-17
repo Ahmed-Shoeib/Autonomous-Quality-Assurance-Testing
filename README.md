@@ -165,6 +165,14 @@ Use `qa-poc observe` with a target URL, objective and expected title to check a 
 
 Use `plan-browser` to turn a request into a reviewable plan. Inspect the plan, and execute it with `run-browser --approve` only on a controlled test target. The two commands require a model key and use the workspace file store. The browser runner uses the plan's approved actions and test data aliases, and isolated sessions for supplied test accounts. See [Phase C progress](docs/phase-c-progress.md) for the request format, commands and verification.
 
+## Cross-layer verification
+
+Add `--verification` to a reviewed browser run to configure API and PostgreSQL checks, fresh-context replay, matching-source evidence and run-owned data cleanup. See [Phase D progress](docs/phase-d-progress.md) for the profile shape, fixture results and limits.
+
+## Dashboard browser workflow and evaluation pilot
+
+Open **Reviewed browser runs** from QA Studio to draft, review and launch a browser plan with optional verification. See [Phase E progress](docs/phase-e-progress.md) for the offline scorer, pilot results and remaining benchmark work.
+
 ## Tests
 
 ```powershell

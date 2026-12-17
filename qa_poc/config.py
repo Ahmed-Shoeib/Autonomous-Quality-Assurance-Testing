@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Literal
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
@@ -9,6 +10,8 @@ class BrowserSettings(BaseSettings):
     runs_dir: Path = Path("runs")
     browsers_path: Path = Path(".local/browsers")
     browser_headless: bool = True
+    browser_locale: str = "en-US"
+    expected_chromium: str = ""
     max_seconds: int = Field(default=300, ge=1)
 
 
@@ -27,6 +30,7 @@ class ModelBrowserSettings(BrowserSettings):
 
 
 class Settings(ModelBrowserSettings):
+    agent_layout: Literal["specialists", "single"] = "specialists"
     test_database_url: SecretStr
     agent_state_database_url: SecretStr
     verifier_database_url: SecretStr

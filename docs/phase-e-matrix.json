@@ -1,0 +1,164 @@
+{
+  "targets": [
+    {
+      "id": "tasks",
+      "full_stack": true,
+      "independent": false,
+      "cases": [
+        {
+          "id": "tasks-session-revocation",
+          "objective": "Sign in, replace the existing session, and verify the old session is rejected.",
+          "expected": "New session works and old session is rejected"
+        },
+        {
+          "id": "tasks-reload-created",
+          "objective": "Create one incomplete synthetic task and reload the list.",
+          "expected": "The owned task retains its original title and incomplete status"
+        },
+        {
+          "id": "tasks-cross-layer",
+          "objective": "Compare the owned task across browser, API and read-only database.",
+          "expected": "The three layers agree on the task title and completion state"
+        },
+        {
+          "id": "tasks-ownership",
+          "objective": "Switch to the second fixture account and inspect its task list.",
+          "expected": "The first account's synthetic task is absent from this account's list"
+        },
+        {
+          "id": "tasks-edit-delete",
+          "objective": "Edit an owned synthetic task, verify the edit, and delete it.",
+          "expected": "The new title is visible before deletion and the owned record is absent afterwards"
+        }
+      ]
+    },
+    {
+      "id": "library",
+      "full_stack": false,
+      "independent": false,
+      "cases": [
+        {
+          "id": "library-reservation-form",
+          "objective": "Reach the reservation form from the library home.",
+          "expected": "Book reservation"
+        },
+        {
+          "id": "library-branch-choice",
+          "objective": "Reserve a book for pickup at the North branch.",
+          "expected": "Pickup branch: North"
+        },
+        {
+          "id": "library-reminder",
+          "objective": "Submit a reservation with reminders enabled.",
+          "expected": "Reminder: enabled"
+        },
+        {
+          "id": "library-required-name",
+          "objective": "Attempt an incomplete reservation and observe form validation.",
+          "expected": "Reader name is required"
+        },
+        {
+          "id": "library-session-isolation",
+          "objective": "Sign in as the reviewed library member and compare with a fresh guest session.",
+          "expected": "The member is signed in and the guest is signed out"
+        }
+      ]
+    },
+    {
+      "id": "shopping",
+      "full_stack": false,
+      "independent": false,
+      "cases": [
+        {
+          "id": "shopping-filtered",
+          "objective": "Filter the catalog to in-stock products.",
+          "expected": "In stock products"
+        },
+        {
+          "id": "shopping-sort",
+          "objective": "Sort the result list by ascending price.",
+          "expected": "Notebook, Pencil case, Satchel"
+        },
+        {
+          "id": "shopping-add",
+          "objective": "Add the synthetic notebook to the cart.",
+          "expected": "Notebook quantity: 1"
+        },
+        {
+          "id": "shopping-quantity",
+          "objective": "Adjust the notebook quantity to two.",
+          "expected": "Notebook quantity: 2"
+        },
+        {
+          "id": "shopping-reload",
+          "objective": "Reload the cart after setting the notebook quantity to two.",
+          "expected": "Notebook quantity: 2"
+        }
+      ]
+    },
+    {
+      "id": "booking",
+      "full_stack": true,
+      "independent": false,
+      "cases": [
+        {
+          "id": "booking-choose-date",
+          "objective": "Select an eligible booking date.",
+          "expected": "Selected date: 2030-03-15"
+        },
+        {
+          "id": "booking-invalid-date",
+          "objective": "Try an earlier date and review the validation notice.",
+          "expected": "Date is outside the booking window"
+        },
+        {
+          "id": "booking-delayed-availability",
+          "objective": "Look up availability and wait for the result.",
+          "expected": "Slots available"
+        },
+        {
+          "id": "booking-review",
+          "objective": "Review a synthetic booking before placing it.",
+          "expected": "Review booking for 2030-03-15"
+        },
+        {
+          "id": "booking-cross-layer-cleanup",
+          "objective": "Place a reviewed booking, compare the confirmation with API and database values, then remove the run-owned record.",
+          "expected": "Booking confirmed; API and DB agree before cleanup; the run-owned booking is absent after cleanup"
+        }
+      ]
+    },
+    {
+      "id": "portal",
+      "full_stack": false,
+      "independent": true,
+      "cases": [
+        {
+          "id": "portal-signin",
+          "objective": "Sign in with the approved fixture account.",
+          "expected": "The member home is visible"
+        },
+        {
+          "id": "portal-read-profile",
+          "objective": "Open the fixture member's profile.",
+          "expected": "The reviewed profile value is visible"
+        },
+        {
+          "id": "portal-edit-profile",
+          "objective": "Change a synthetic profile field and reload it.",
+          "expected": "The reviewed replacement value persists"
+        },
+        {
+          "id": "portal-cross-layer",
+          "objective": "Verify the saved synthetic profile with approved read-only connections.",
+          "expected": "Browser, API and storage agree on the reviewed value"
+        },
+        {
+          "id": "portal-guest-isolation",
+          "objective": "Compare authenticated member state with an isolated guest session.",
+          "expected": "The guest has no member session"
+        }
+      ]
+    }
+  ]
+}

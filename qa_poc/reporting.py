@@ -53,7 +53,7 @@ def report(board, store, cleanup):
     if board.plan:
         lines += ["", f"Objective: {board.plan.objective.description}"]
     if board.target and board.target.adapter == "browser":
-        lines += ["", "## Browser assertions", ""]
+        lines += ["", "## Assertion evidence", ""]
         for check in board.assertions.values():
             lines += [f"- {check.rule_id}: expected {json.dumps(check.expected)}, observed {json.dumps(check.actual)}"]
             lines += [f"  - [{ref}]({ref})" for ref in check.evidence_refs]
@@ -69,7 +69,10 @@ def report(board, store, cleanup):
             "", "Expected: " + json.dumps(bug["assertion"]["expected"]), "", "Actual: " + json.dumps(bug["assertion"]["actual"]),
             "", diagnosis.get("explanation", "Diagnosis incomplete; exact cause remains unconfirmed.")]
         for replay in diagnosis.get("replay", []):
-            lines += ["", f"Replay {replay['attempt']}: reproduced={replay['reproduced']}. Starting state: {replay['starting_state']}.", ""]
+            disposition = replay.get("outcome", f"reproduced={replay['reproduced']}")
+            lines += ["", f"Replay {replay['attempt']}: {disposition}. Starting state: {replay['starting_state']}.", ""]
+            if replay.get("reason"):
+                lines += [f"Reason: {replay['reason']}", ""]
             lines += [f"{i}. {step}" for i, step in enumerate(replay["steps"], 1)]
         source = diagnosis.get("source")
         if source:
@@ -80,7 +83,7 @@ def report(board, store, cleanup):
                   "", "Uncertainty: " + diagnosis.get("uncertainty", "Diagnosis incomplete"), "", "Evidence:", ""]
         refs = list(dict.fromkeys(bug["evidence_refs"] + diagnosis.get("evidence_refs", [])))
         lines += [f"- [{ref}]({ref})" for ref in refs]
-    trace_files = [name for name in ("tool_events.jsonl", "decisions.jsonl", "shared_state.json", "observations.json")
+    trace_files = [name for name in ("tool_events.jsonl", "decisions.jsonl", "shared_state.json", "observations.json", "replay_actions.jsonl", "resource_tracking.json")
                    if (store.folder / name).is_file()]
     if sessions := cleanup.get("browser_sessions"):
         lines += ["", f"Browser cleanup: **{sessions['outcome']}**. Contexts opened: {sessions['contexts_opened']}.",
@@ -91,6 +94,8 @@ def report(board, store, cleanup):
         lines += ["", f"Application data: **{application['outcome']}**. "
                   f"Authorized POST attempts: {application['authorized_post_attempts']}. "
                   f"Removal verified: {application['removal_verified']}."]
+        if application.get("evidence"):
+            lines += [f"- [Application-data reconciliation]({application['evidence']})"]
     lines += ["", *[f"- [{name}]({name})" for name in trace_files], "", *data["limitations"]]
     (store.folder / "report.md").write_text(redact("\n".join(lines), store.secret_values) + "\n", encoding="utf-8")
     return data

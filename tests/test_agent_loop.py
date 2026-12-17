@@ -1,5 +1,7 @@
 """Contract test for observation-dependent looping using a labelled test double, not a live LLM."""
 from types import SimpleNamespace
+
+import pytest
 from langchain_core.messages import AIMessage, ToolMessage
 from pydantic import SecretStr
 from qa_poc.agents import Team
@@ -33,7 +35,8 @@ class ObservationModel:
         return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": f"fixture-{len(previous)}", "type": "tool_call"}])
 
 
-def test_subgraph_adapts_to_result_and_preserves_call_linkage(monkeypatch):
+@pytest.mark.parametrize("layout", ["specialists", "single"])
+def test_subgraph_adapts_to_result_and_preserves_call_linkage(monkeypatch, layout):
     monkeypatch.setattr("qa_poc.agents.init_chat_model", lambda *a, **kw: ObservationModel())
     board = Blackboard(run_id="fixture", mode="test_double")
     store = MemoryStore()
@@ -49,8 +52,9 @@ def test_subgraph_adapts_to_result_and_preserves_call_linkage(monkeypatch):
         remaining=lambda: 30, active_identity="user_a", probes={}, execute=execute)
     cfg = SimpleNamespace(llm_api_key=SecretStr("test-double-key"), llm_model="test-double",
         llm_provider="test-double", max_seconds=300, llm_base_url="", max_model_tokens=30000,
-        specialist_actions_per_activation=6)
+        specialist_actions_per_activation=6, agent_layout=layout)
     team = Team(cfg, tools)
+    assert (team.messages["ui_explorer"] is team.messages["diagnosis"]) == (layout == "single")
     team.subgraph.invoke({"role": "ui_explorer", "steps": 0, "finished": False})
     assert [p.tool for p, _ in executed] == ["click_element", "fill_field"]
     assert executed[1][0].arguments["value"] == "Responding to validation"

@@ -34,6 +34,19 @@ class WorkflowRequest(Contract):
         return self
 
 
+class ObservationGate(Contract):
+    """Reviewer-specified readiness, independent of the asserted result."""
+    field: Literal["path", "status_text", "visible_text", "title"]
+    match: Literal["equals", "contains", "nonempty"] = "equals"
+    value: str = Field(default="", max_length=400)
+
+    @model_validator(mode="after")
+    def require_value(self):
+        if self.match != "nonempty" and not self.value.strip():
+            raise ValueError("A readiness comparison needs a nonempty value")
+        return self
+
+
 class WorkflowStep(Contract):
     id: str = Field(min_length=1, max_length=60, pattern=r"^[a-zA-Z0-9_-]+$")
     goal: str = Field(min_length=1, max_length=400)
@@ -44,6 +57,7 @@ class WorkflowStep(Contract):
     needs_login: bool = False
     depends_on: tuple[str, ...] = ()
     actions: list[ActionName] = Field(min_length=1, max_length=9)
+    gate: ObservationGate | None = None
 
 
 class WorkflowDraft(Contract):

@@ -27,10 +27,13 @@ OBSERVE = r"""() => {
   };
   const elements = [...document.querySelectorAll('a[href],button,input,textarea,select,[role=button],[role=link],[role=checkbox],[role=switch]')]
     .filter(e => visible(e) && !e.matches('input[type=hidden],input[type=file]')).slice(0, 60);
-  return { elements, title: document.title, text: (document.body?.innerText || '').slice(0,4000),
+  const statuses = [...document.querySelectorAll('[role=status]')]
+    .filter(e => visible(e) && !e.closest('[aria-busy=true]'));
+  return { elements, statusText: statuses.map(text).filter(Boolean).join(' ').slice(0,1000), title: document.title, text: (document.body?.innerText || '').slice(0,4000),
     controls: elements.map(e => {
       const tag = e.tagName.toLowerCase();
-      const type = tag === 'input' ? e.type : tag === 'button' ? e.type : '';
+      const type = tag === 'button' && e.type === 'submit' && !e.form ? 'button' :
+        tag === 'input' || tag === 'button' ? e.type : '';
       const role = e.getAttribute('role') || ({a:'link',button:'button',select:'combobox',textarea:'textbox'})[tag]
         || ({checkbox:'checkbox',radio:'radio',submit:'button',button:'button',number:'spinbutton'})[type] || 'textbox';
       return { role, label: label(e).slice(0,160), input_type: type,
@@ -58,6 +61,8 @@ class FunctionalBrowser(BrowserAdapter):
         super().__init__(config, target, board, store)
         self.session_names = session_names
         self.credentials = credentials
+        self.deep = None
+        self.replay_actions = []
         self.retain_fixture_data = retain_fixture_data
         self.submission_requests = 0
         self.submission_outcome_uncertain = False
@@ -86,12 +91,15 @@ class FunctionalBrowser(BrowserAdapter):
     def setup(self):
         self.open_browser()
         for name in self.session_names:
-            context = self.browser.new_context(accept_downloads=False, service_workers="block")
+            context = self.browser.new_context(accept_downloads=False, service_workers="block",
+                                   locale=self.config.browser_locale)
             context.route("**/*", self.route_request)
             self.sessions[name] = context.new_page()
         self.board.capabilities.add(Capability.BROWSER)
         if any(self.credentials.values()):
             self.board.capabilities.add(Capability.AUTHENTICATION)
+        if self.deep is not None:
+            self.deep.setup()
 
     def route_request(self, route):
         request = route.request
@@ -104,6 +112,8 @@ class FunctionalBrowser(BrowserAdapter):
                 return
             self.post_allowed = False
             self.submission_requests += 1
+            if self.deep is not None:
+                self.deep.note_post(request.url)
         elif request.method not in {"GET", "HEAD"}:
             route.abort()
             return
@@ -153,14 +163,16 @@ class FunctionalBrowser(BrowserAdapter):
             raw.dispose()
         title = self.snapshot.get_property("title")
         visible_text = self.snapshot.get_property("text")
+        status_text = self.snapshot.get_property("statusText")
         try:
             self.refs = {f"g{self.generation}-{i}": (i, item) for i, item in enumerate(controls)}
             return PageObservation(url=self.page.url, status=self.status.get(self.active, 0),
-                                   title=title.json_value(), visible_text=visible_text.json_value(),
+                                   title=title.json_value(), visible_text=visible_text.json_value(), status_text=status_text.json_value(),
                                    controls=[{"ref": ref, **item} for ref, (_, item) in self.refs.items()])
         finally:
             title.dispose()
             visible_text.dispose()
+            status_text.dispose()
 
     def perform(self, action, data, expected, field, match):
         name = action.action
@@ -169,8 +181,14 @@ class FunctionalBrowser(BrowserAdapter):
             self.navigate(reload=name == "reload")
             return
         if name == "wait":
-            value = self.page.wait_for_function("""({expected, field, match}) => {
-              const value = field === 'url' ? location.href : field === 'title' ? document.title : document.body?.innerText || '';
+            value = self.page.wait_for_function(r"""({expected, field, match}) => {
+              const statusText = () => [...document.querySelectorAll('[role=status]')]
+                .filter(e => e.checkVisibility() && e.getClientRects().length && !e.closest('[aria-busy=true]'))
+                .map(e => (e.innerText || e.textContent || '').trim().replace(/\s+/g, ' '))
+                .filter(Boolean).join(' ').slice(0,1000);
+              const value = field === 'status_text' ? statusText() : field === 'path' ? location.pathname
+                : field === 'url' ? location.href : field === 'title' ? document.title : document.body?.innerText || '';
+              if (match === 'nonempty') return Boolean(value.trim());
               return match === 'equals' ? value === expected : value.includes(expected);
             }""", arg={"expected": expected, "field": field, "match": match}, timeout=timeout)
             value.dispose()
@@ -200,7 +218,7 @@ class FunctionalBrowser(BrowserAdapter):
                     if action.data_key != "password" or "password" not in credentials:
                         raise RecoverableAction("Password input requires the session password alias")
                     value = credentials["password"]
-                elif input_type in {"text", "email", "search", "tel", "url", "number", ""}:
+                elif input_type in {"text", "email", "search", "tel", "url", "number", "date", ""}:
                     value = credentials.get("username", data.get("username")) if action.data_key == "username" else data.get(action.data_key)
                     if value is None:
                         raise RecoverableAction("Unknown approved input alias")
@@ -231,14 +249,19 @@ class FunctionalBrowser(BrowserAdapter):
         self.post_allowed = True
         self.post_uncertain = False
         try:
-            element.click(timeout=timeout)
-            # Let a normal async submit dispatch while its one POST remains authorized.
-            if self.post_allowed:
-                try:
-                    self.page.wait_for_event("request", predicate=lambda request: request.method == "POST",
-                                             timeout=min(500, timeout))
-                except TimeoutError:
-                    pass
+            # Register before clicking so a fast JavaScript request and its response
+            # cannot race creation of the listener or revocation of the POST permit.
+            clicked = False
+            try:
+                with self.page.expect_response(
+                    lambda response: response.request.method == "POST" and origin(response.url) == self.allowed_origin,
+                    timeout=min(2500, timeout),
+                ):
+                    element.click(timeout=timeout)
+                    clicked = True
+            except TimeoutError:
+                if not clicked or not self.post_allowed:
+                    self.post_uncertain = True
             if self.post_uncertain:
                 raise UncertainSubmission("Submission response unavailable; do not replay")
         except Error as exc:
@@ -272,4 +295,4 @@ class FunctionalBrowser(BrowserAdapter):
             "outcome": disposition, "authorized_post_attempts": self.submission_requests,
             "removal_verified": False,
         }
-        return result
+        return self.deep.cleanup(result) if self.deep is not None else result

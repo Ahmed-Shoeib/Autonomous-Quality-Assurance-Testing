@@ -22,7 +22,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from .preflight import verify_deployment
-from .config import Settings, model_api_key
+from .config import ModelBrowserSettings, Settings, model_api_key
+from .dashboard_workflows import BrowserLaunch
+from .workflow_contracts import WorkflowRequest
 from .storage import EVIDENCE_DIRECTORIES
 
 ASSETS = Path(__file__).with_name("dashboard_assets")
@@ -100,6 +102,20 @@ def read_json(path, fallback=None):
         return fallback
 
 
+def effective_dashboard_settings():
+    try:
+        return Settings()
+    except ValidationError as error:
+        if not all(item["type"] == "missing" for item in error.errors(include_input=False)):
+            raise
+        return ModelBrowserSettings()
+
+
+def _settings_payload(cfg):
+    return {key: (value.get_secret_value() if hasattr(value, "get_secret_value") else
+                  str(value) if isinstance(value, Path) else value) for key, value in cfg.__dict__.items()}
+
+
 class Dashboard:
     def __init__(self, cfg, root=None):
         self.cfg = cfg
@@ -121,6 +137,8 @@ class Dashboard:
 
     def defaults(self):
         cfg = self.cfg
+        if not isinstance(cfg, Settings):
+            return Project(llm_provider=cfg.llm_provider, llm_model=cfg.llm_model).model_dump()
         return Project(app_url=cfg.app_url, app_source=str(cfg.app_source),
                        api_url=cfg.api_url or cfg.app_url,
                        api_spec_url=cfg.api_spec_url or (cfg.api_url or cfg.app_url) + "/openapi.json",
@@ -134,10 +152,14 @@ class Dashboard:
         result = dict(stored["config"])
         result["id"] = project_id
         result["secrets_configured"] = {key: bool(stored["secrets"].get(key) or
-            getattr(self.cfg, key).get_secret_value()) for key in SECRETS}
+            self.has_secret(key)) for key in SECRETS}
         if result["llm_provider"] == "groq" and self.cfg.groq_api_key.get_secret_value():
             result["secrets_configured"]["llm_api_key"] = True
         return result
+
+    def has_secret(self, key):
+        value = getattr(self.cfg, key, None)
+        return bool(value and value.get_secret_value())
 
     def save(self, project, project_id=None):
         project_id = project_id or "project_" + uuid4().hex[:12]
@@ -155,6 +177,8 @@ class Dashboard:
         return self.public_project(project_id)
 
     def settings_for(self, project_id):
+        if not isinstance(self.cfg, Settings):
+            raise ValueError("Configure the local task databases and accounts to use task projects")
         stored = self.projects[project_id]
         project = Project(**stored["config"])
         if project.workflow not in ("task_lifecycle", "authentication") or project.mode not in ("llm", "baseline", "random"):
@@ -196,25 +220,41 @@ class Dashboard:
             if self.running():
                 raise ValueError("A run is already active. Stop it before starting another")
             cfg = self.preflight(project_id)
-            run_id = "run_" + uuid4().hex[:12]
-            control = self.root / run_id
-            control.mkdir()
-            payload = {key: (value.get_secret_value() if hasattr(value, "get_secret_value") else str(value) if isinstance(value, Path) else value)
-                       for key, value in cfg.__dict__.items()}
-            payload.update(dashboard_run_id=run_id, stop_file=str(control / "stop"), live_stream_dir=str(control))
-            metadata = {"project_id": project_id, "project_name": self.projects[project_id]["config"]["name"],
-                        "started_at": time.time(), "run_id": run_id, "app_url": cfg.app_url,
-                        "workflow": cfg.workflow,
-                        "limits": {"actions": cfg.max_actions, "seconds": cfg.max_seconds, "model_tokens": cfg.max_model_tokens}}
-            (control / "control.json").write_text(json.dumps(metadata), encoding="utf-8")
-            # Worker output is not served: only redacted structured evidence is exposed.
-            self.process = subprocess.Popen([sys.executable, "-m", "qa_poc.dashboard_worker"], stdin=subprocess.PIPE,
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True,
-                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
-            self.process.stdin.write(json.dumps({"settings": payload, "mode": self.projects[project_id]["config"]["mode"]}) + "\n")
-            self.process.stdin.close()
-            self.current_id = run_id
-            return {"run_id": run_id}
+            return self.launch_worker(
+                cfg, {"kind": "task", "mode": self.projects[project_id]["config"]["mode"]},
+                {"project_id": project_id, "project_name": self.projects[project_id]["config"]["name"],
+                 "app_url": cfg.app_url, "workflow": cfg.workflow},
+            )
+
+    def start_browser(self, launch):
+        with self.lock:
+            if self.running():
+                raise ValueError("A run is already active. Stop it before starting another")
+            if not model_api_key(self.cfg):
+                raise ValueError("Configure a local model credential before starting a browser run")
+            launch.check_local_references()
+            cfg = ModelBrowserSettings(**_settings_payload(self.cfg))
+            return self.launch_worker(cfg, {"kind": "browser", "launch": launch.model_dump(mode="json")},
+                {"project_name": launch.name, "app_url": str(launch.plan.request.target.url),
+                 "workflow": "reviewed_browser"})
+
+    def launch_worker(self, cfg, command, metadata):
+        run_id = "run_" + uuid4().hex[:12]
+        control = self.root / run_id
+        control.mkdir()
+        settings = _settings_payload(cfg)
+        settings.update(dashboard_run_id=run_id, stop_file=str(control / "stop"), live_stream_dir=str(control))
+        metadata.update(started_at=time.time(), run_id=run_id,
+                        limits={"actions": cfg.max_actions, "seconds": cfg.max_seconds,
+                                "model_tokens": cfg.max_model_tokens})
+        (control / "control.json").write_text(json.dumps(metadata), encoding="utf-8")
+        self.process = subprocess.Popen([sys.executable, "-m", "qa_poc.dashboard_worker"], stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+        self.process.stdin.write(json.dumps({**command, "settings": settings}) + "\n")
+        self.process.stdin.close()
+        self.current_id = run_id
+        return {"run_id": run_id}
 
     def stop(self):
         with self.lock:
@@ -260,7 +300,7 @@ class Dashboard:
 
 
 def create_app(cfg=None, root=None):
-    state = Dashboard(cfg or Settings(), root)
+    state = Dashboard(cfg or effective_dashboard_settings(), root)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -301,15 +341,17 @@ def create_app(cfg=None, root=None):
         return JSONResponse({"detail": "Configuration contains invalid values"}, status_code=422)
 
     @app.get("/")
-    def index():
-        response = FileResponse(ASSETS / "index.html")
+    @app.get("/browser-workspace")
+    def index(request: Request):
+        page = "browser.html" if request.url.path == "/browser-workspace" else "index.html"
+        response = FileResponse(ASSETS / page)
         response.set_cookie("qa_dashboard", state.session, httponly=True, samesite="strict")
         return response
 
     @app.get("/api/projects")
     def projects():
         return {"projects": [state.public_project(key) for key in state.projects], "defaults": state.defaults(),
-                "inherited_secrets": {key: bool(getattr(state.cfg, key).get_secret_value()) for key in SECRETS}}
+                "inherited_secrets": {key: state.has_secret(key) for key in SECRETS}}
 
     @app.post("/api/projects")
     def save_project(project: Project):
@@ -349,6 +391,23 @@ def create_app(cfg=None, root=None):
         except Exception as exc:
             message = str(exc) if isinstance(exc, ValueError) else "Run could not start. Verify the project connections."
             raise HTTPException(409 if state.running() else 400, message) from None
+
+    @app.post("/api/browser/draft")
+    def draft_browser(request: WorkflowRequest):
+        from .browser_workflow import draft_workflow
+        try:
+            return draft_workflow(state.cfg, request)
+        except Exception:
+            raise HTTPException(400, "Draft unavailable. Check the model credential and provider limits.") from None
+
+    @app.post("/api/browser/start")
+    def start_browser(launch: BrowserLaunch):
+        try:
+            return state.start_browser(launch)
+        except ValueError as exc:
+            raise HTTPException(409 if state.running() else 400, str(exc)) from None
+        except Exception:
+            raise HTTPException(400, "The browser run could not start.") from None
 
     @app.post("/api/stop")
     def stop():
