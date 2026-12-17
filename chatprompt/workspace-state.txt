@@ -1,61 +1,29 @@
-﻿Phase E development validation. The release remains unsealed.
+﻿Phase E evaluation-readiness follow-up. Campaign launch remains blocked.
 Branch: main
 Upstream: origin/main
-Base HEAD: f9d0e97f453fe7e34e96d4bbfaf1da40b0e722a2
+Published base HEAD: c41a0088ab3bdcfdaeaa21c78744da8221698791
 
-Transfer both tracked edits and untracked source or documentation.
+Transfer both tracked edits and untracked project files.
  M = unstaged tracked edit, ?? = untracked.
- M README.md
  M chatprompt/START_HERE.md
- M chatprompt/completion-plan.md
  M chatprompt/evidence-summary.json
  M chatprompt/remaining-work.md
  M chatprompt/session-progress.md
  M chatprompt/setup-on-new-laptop.md
- M chatprompt/workspace-state.txt
- M docs/phase-c-progress.md
- M qa_poc/agents.py
- M qa_poc/browser_actions.py
- M qa_poc/browser_adapter.py
- M qa_poc/browser_workflow.py
- M qa_poc/cli.py
- M qa_poc/config.py
- M qa_poc/contracts.py
- M qa_poc/dashboard.py
- M qa_poc/dashboard_assets/index.html
- M qa_poc/dashboard_worker.py
- M qa_poc/reporting.py
- M qa_poc/storage.py
- M qa_poc/workflow_contracts.py
- M tests/phase_c_sites.py
- M tests/test_agent_loop.py
-?? chatprompt/phase-d-progress.md
-?? chatprompt/phase-e-execution.md
-?? docs/phase-d-progress.md
-?? docs/phase-e-benchmark.md
-?? docs/phase-e-evidence-pack.md
-?? docs/phase-e-matrix.json
-?? docs/phase-e-progress.md
-?? qa_poc/dashboard_assets/browser.css
-?? qa_poc/dashboard_assets/browser.html
-?? qa_poc/dashboard_assets/browser.js
-?? qa_poc/dashboard_workflows.py
-?? qa_poc/deep_contracts.py
-?? qa_poc/deep_verification.py
-?? qa_poc/evaluation_freeze.py
-?? qa_poc/evaluators.py
-?? qa_poc/experiments.py
-?? qa_poc/replay.py
-?? qa_poc/source_verification.py
-?? scripts/phase_e_dashboard_smoke.py
-?? scripts/phase_e_pilot.py
-?? tests/phase_e_sites.py
-?? tests/test_dashboard_browser.py
-?? tests/test_evaluation_freeze.py
-?? tests/test_experiments.py
-?? tests/test_phase_d.py
-?? tests/test_phase_e_mock.py
-?? tests/test_phase_e_targets.py
+ M docs/phase-e-benchmark.md
+ M docs/phase-e-evidence-pack.md
+ M docs/phase-e-matrix.json
+ M docs/phase-e-progress.md
+ M qa_poc/evaluation_freeze.py
+ M qa_poc/experiments.py
+ M tests/test_evaluation_freeze.py
+ M tests/test_experiments.py
+ M tests/test_phase_e_targets.py
+?? docs/phase-e-case-review.md
+?? docs/phase-e-contributor-assignment.md
+?? docs/phase-e-launch-runbook.md
+?? docs/phase-e-resource-estimate.md
+?? scripts/phase_e_public_drafts.py
 
-Ignored runtime files are excluded. See setup-on-new-laptop.md for patch and archive transfer.
-Keep private evaluator inputs, credentials and runtime state separate from the runner.
+Ignored pilot and rehearsal artifacts stay local. See setup-on-new-laptop.md for transfer.
+Keep the independent implementation, private trial inputs and credentials out of the runner environment.

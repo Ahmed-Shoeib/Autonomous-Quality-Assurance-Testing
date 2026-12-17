@@ -123,3 +123,47 @@ def test_booking_native_date_and_invalid_availability(tmp_path):
                 ("invalid", "PASS"), ("eligible", "PASS")]
     finally:
         engine.dispose()
+
+
+@integration
+def test_first_party_drafts_run_fixed_against_fresh_clean_fixtures(tmp_path, monkeypatch):
+    from pathlib import Path
+    from phase_c_sites import functional_site
+    from qa_poc.experiments import load
+    from scripts.phase_e_public_drafts import drafts
+
+    cfg = Settings()
+    engine = create_engine(cfg.test_database_url.get_secret_value(), connect_args={"connect_timeout": 5})
+    monkeypatch.setenv("QA_VERIFIER_PHASE_E", cfg.verifier_database_url.get_secret_value())
+    monkeypatch.setenv("QA_BROWSER_LIBRARY_USER", "reader@example.test")
+    monkeypatch.setenv("QA_BROWSER_LIBRARY_PASSWORD", "demo-pass")
+    matrix = load(Path("docs/phase-e-matrix.json"))
+    cfg = cfg.model_copy(update={"runs_dir": tmp_path / "runs"})
+    try:
+        factories = {"library": lambda: functional_site("library"), "shopping": shopping,
+                     "booking": lambda: booking(engine)}
+        for target in matrix["targets"]:
+            name = target["id"]
+            if name not in factories:
+                continue
+            for case in target["cases"]:
+                with factories[name]() as deployment:
+                    url = deployment if name == "shopping" else deployment[0]
+                    if name == "booking":
+                        profile = deployment[1]
+                    else:
+                        # Validate only the selected target; booking supplies its actual profile in its own run.
+                        profile = None
+                    case_id = case["id"]
+                    subset = dict.fromkeys(factories, url)
+                    _, launch, fixed = next(row for row in drafts(matrix, subset, profile) if row[0] == case_id)
+                    assert launch["approved"] is False
+                    launch["approved"] = True
+                    job = PublicJob.model_validate({"trial": case_id, "mode": "fixed", "launch": launch, "fixed": fixed})
+                    result, folder = run_public_job(job, cfg, tmp_path / (case_id + ".json"))
+                    assert all(a["outcome"] == "PASS" for a in result["assertions"]), case_id
+                    if case_id == "booking-cross-layer-cleanup":
+                        from qa_poc.experiments import backed_removal
+                        assert backed_removal(folder, result)
+    finally:
+        engine.dispose()

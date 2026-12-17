@@ -8,6 +8,7 @@ This five-student final project implements evidence-backed functional QA on cont
 2. [Session progress](session-progress.md) describes the implementation and evidence, with copies of the [Phase A](phase-a-progress.md), [Phase B](phase-b-progress.md), [Phase C](phase-c-progress.md) and [Phase D](phase-d-progress.md) records. The [sanitized evidence summary](evidence-summary.json) survives transfer without raw local artifacts.
 3. [Completion plan](completion-plan.md) preserves A–E scope and five-member ownership. [Remaining work](remaining-work.md) summarizes the carry-forward limits.
 4. [Phase E execution plan](phase-e-execution.md) defines E1–E7, evaluator separation, ownership and acceptance gates.
+5. [Case and reset review](../docs/phase-e-case-review.md), [contributor assignment](../docs/phase-e-contributor-assignment.md) and [launch runbook](../docs/phase-e-launch-runbook.md) identify available job drafts, blocked deployment inputs and the exact release procedure. Read [measured resource estimates](../docs/phase-e-resource-estimate.md) before scheduling provider time.
 
 Links to ignored runs or local fixtures refer to optional artifacts on the original machine. The local copies and summaries are sufficient for orientation.
 

@@ -13,7 +13,8 @@
         {
           "id": "tasks-reload-created",
           "objective": "Create one incomplete synthetic task and reload the list.",
-          "expected": "The owned task retains its original title and incomplete status"
+          "expected": "The owned task retains its original title and incomplete status",
+          "requires_reload": true
         },
         {
           "id": "tasks-cross-layer",
@@ -92,7 +93,8 @@
         {
           "id": "shopping-reload",
           "objective": "Reload the cart after setting the notebook quantity to two.",
-          "expected": "Notebook quantity: 2"
+          "expected": "Notebook quantity: 2",
+          "requires_reload": true
         }
       ]
     },
@@ -124,7 +126,8 @@
         {
           "id": "booking-cross-layer-cleanup",
           "objective": "Place a reviewed booking, compare the confirmation with API and database values, then remove the run-owned record.",
-          "expected": "Booking confirmed; API and DB agree before cleanup; the run-owned booking is absent after cleanup"
+          "expected": "Booking confirmed; API and DB agree before cleanup; the run-owned booking is absent after cleanup",
+          "requires_removal": true
         }
       ]
     },

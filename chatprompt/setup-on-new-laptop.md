@@ -2,7 +2,7 @@
 
 ## Transfer both the code and the handoff
 
-Phases A through C and their handoff were published at `f9d0e97f453fe7e34e96d4bbfaf1da40b0e722a2`. Phase D and these handoff updates are local changes at the recorded snapshot. A clone of that published commit needs the patch and untracked archive below unless the Phase D changes have since been published.
+Phase D and the initial Phase E development validation were published on `main` at `c41a008`. The evaluation-readiness follow-up is local at this snapshot. Check the current branch and status before transfer. A checkout of the published base needs the follow-up patch and untracked archive while those changes remain local.
 
 [Workspace state](workspace-state.txt) records the new snapshot base and affected files.
 
@@ -27,7 +27,7 @@ Transfer `qa-tracked.patch` and `qa-untracked.tar`, keeping them next to the clo
 ~~~powershell
 git clone https://github.com/omarnegm11/Autonomous-Quality-Assurance-Testing.git
 Set-Location Autonomous-Quality-Assurance-Testing
-git switch -c phase-e-handoff f9d0e97f453fe7e34e96d4bbfaf1da40b0e722a2
+git switch -c phase-e-handoff c41a008
 git apply --check ../qa-tracked.patch
 git apply ../qa-tracked.patch
 tar.exe -xf ../qa-untracked.tar

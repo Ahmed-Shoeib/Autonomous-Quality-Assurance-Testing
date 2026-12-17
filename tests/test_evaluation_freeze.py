@@ -34,9 +34,33 @@ def test_freeze_checks_all_pairs_and_rejects_drift(tmp_path):
     for row in rows:
         seeded = row["variant"] == "seeded"
         job = job_for(row["trial"], row["mode"], "http://localhost:8000", "Show", "Ready", True)
-        write(jobs / f'{row["trial"]}.json', job.model_dump(mode="json"))
+        body = job.model_dump(mode="json")
+        expected = {"visible_result": "FAIL" if seeded else "PASS"}
+        if row["case"] in {"tasks-cross-layer", "booking-cross-layer-cleanup"}:
+            body["launch"]["plan"]["request"]["allow_submit"] = True
+            body["launch"]["verification"] = {
+                "database_url_env": "QA_VERIFIER_SYNTHETIC",
+                "checks": [
+                    {"id": "api_check", "layer": "api", "path": "/status", "expected": "fixture"},
+                    {"id": "db_check", "layer": "database", "table": "example", "key_column": "id",
+                     "key": 1, "column": "label", "expected": "fixture"},
+                ],
+            }
+            expected.update(api_check="PASS", db_check="PASS")
+        reload_required = row["case"] in {"tasks-reload-created", "shopping-reload"}
+        if reload_required:
+            body["launch"]["plan"]["steps"][0]["actions"].append("reload")
+        cleanup = row["case"] == "booking-cross-layer-cleanup"
+        if cleanup:
+            body["launch"]["verification"]["resources"] = {
+                "submit_path": "/reserve", "lookup_path": "/records", "lookup_parameter": "reference",
+                "marker_alias": "marker", "id_field": "id", "owner_field": "owner",
+                "item_path": "/records/{id}", "remove": True,
+            }
+        write(jobs / f'{row["trial"]}.json', body)
         oracle.append({"trial": row["trial"], "application": apps[row["case"]], "mode": row["mode"],
-                       "variant": row["variant"], "expected": {"visible_result": "FAIL" if seeded else "PASS"},
+                       "variant": row["variant"], "expected": expected, "require_verified_removal": cleanup and not seeded,
+                       "required_reload_step": "visible_result" if reload_required else None,
                        "failure_signatures": {"visible_result": {"observed": "Unavailable"}} if seeded else {}})
     truth = GroundTruth.model_validate({"trials": oracle})
     cfg = ModelBrowserSettings(_env_file=None)
@@ -56,6 +80,20 @@ def test_freeze_checks_all_pairs_and_rejects_drift(tmp_path):
     write(job_path, job_data)
     with pytest.raises(ValueError, match="reviewed job"):
         verify_job(seal_path, job_path, repo, cfg)
+    changed_truth = next(row for row in truth.trials if row.variant == "seeded")
+    signature = changed_truth.failure_signatures["visible_result"]
+    signature.observed = "different"
+    with pytest.raises(ValueError, match="signatures must agree"):
+        seal(matrix, review, truth, public, private, repo, cfg)
+    signature.observed = "Unavailable"
+    paired = load(job_path)
+    original_launch = paired["launch"]["name"]
+    paired["launch"]["name"] = "Different launch"
+    write(job_path, paired)
+    with pytest.raises(ValueError, match="same approved launch"):
+        seal(matrix, review, truth, public, private, repo, cfg)
+    paired["launch"]["name"] = original_launch
+    write(job_path, paired)
     job_path.unlink()
     with pytest.raises(ValueError, match="trial slots"):
         seal(matrix, review, truth, public, private, repo, cfg)

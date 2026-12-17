@@ -64,6 +64,8 @@ class TrialTruth(Contract):
     variant: Literal["clean", "seeded"]
     expected: dict[OpaqueId, Literal["PASS", "FAIL"]] = Field(min_length=1)
     failure_signatures: dict[OpaqueId, FailureSignature] = Field(default_factory=dict)
+    require_verified_removal: bool = False
+    required_reload_step: OpaqueId | None = None
 
     @model_validator(mode="after")
     def variable_matches_expected(self):
@@ -138,13 +140,13 @@ def write(path, data):
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
-def run_public_job(job, cfg, manifest):
+def run_public_job(job, cfg, manifest, settings=None):
     if manifest.exists():
         raise ValueError("Use a new manifest path for each attempt")
     job.launch.check_local_references()
     started = time.monotonic()
     row = {"trial": job.trial, "mode": job.mode, "seed": job.seed,
-           "settings": {**retry_settings(cfg), "max_actions": cfg.max_actions}, "status": "STARTED"}
+           "settings": settings or {**retry_settings(cfg), "max_actions": cfg.max_actions}, "status": "STARTED"}
     write(manifest, row)
     if job.mode == "fixed":
         chooser = FixedChooser(job.fixed)
@@ -217,7 +219,42 @@ def rescore_observations(job, folder, report, outcomes):
     return result, actuals
 
 
-def score(truth, manifest_dir, runs_dir, jobs_dir=None):
+def backed_removal(folder, report):
+    if folder is None:
+        return False
+    details = report.get("cleanup", {}).get("application_data", {})
+    ref = details.get("evidence")
+    if not isinstance(ref, str) or not ref.startswith("api_evidence/"):
+        return False
+    path = (folder / ref).resolve()
+    if not path.is_relative_to(folder) or not path.is_file():
+        return False
+    evidence = load(path)
+    records = evidence.get("records", [])
+    return (details.get("outcome") == evidence.get("outcome") == "REMOVED"
+            and details.get("removal_verified") is True and bool(records)
+            and all(row.get("outcome") == "REMOVED" and row.get("after_status") == 404 for row in records))
+
+
+def backed_reload(folder, report, step):
+    if folder is None:
+        return False
+    trace = folder / "tool_events.jsonl"
+    if not trace.resolve().is_relative_to(folder) or not trace.is_file():
+        return False
+    assertion = next((row for row in report.get("assertions", []) if row["rule_id"] == step), {})
+    check = assertion.get("action_id", "")
+    return bool(re.fullmatch(r"action_[0-9]{4,}", check)) and any(
+        event["proposal"].get("goal_id") == step
+        and event["proposal"].get("tool") == "reload"
+        and event["result"].get("ok") is True
+        and re.fullmatch(r"action_[0-9]{4,}", event["result"].get("action_id", ""))
+        and int(event["result"]["action_id"].split("_")[-1]) < int(check.split("_")[-1])
+        for event in (json.loads(line) for line in trace.read_text(encoding="utf-8").splitlines() if line)
+    )
+
+
+def score(truth, manifest_dir, runs_dir, jobs_dir=None, settings=None):
     """Evaluate all prespecified trials including missing and blocked reports."""
     known = {trial.trial: trial for trial in truth.trials}
     manifests = {}
@@ -233,8 +270,14 @@ def score(truth, manifest_dir, runs_dir, jobs_dir=None):
         manifests[trial] = entry
 
     rows = []
+    scored_runs = set()
     for trial in truth.trials:
         manifest = manifests.get(trial.trial, {})
+        if settings is not None and manifest and manifest.get("status") in {"REPORTED", "STARTED", "RUNNER_ERROR"}:
+            job = PublicJob.model_validate(load(jobs_dir / (trial.trial + ".json")))
+            recorded = manifest.get("settings") or {}
+            if manifest.get("seed") != job.seed or any(recorded.get(key) != value for key, value in settings.items()):
+                raise ValueError("Attempt metadata differs from its sealed job or settings")
         run = manifest.get("run_id", "")
         folder = (runs_dir / run).resolve() if re.fullmatch(r"run_[a-f0-9]{12}", run) else None
         if folder and not folder.is_relative_to(runs_dir.resolve()):
@@ -242,17 +285,26 @@ def score(truth, manifest_dir, runs_dir, jobs_dir=None):
         report = load(folder / "report.json") if folder and (folder / "report.json").is_file() else {}
         if report and report["run_id"] != run:
             raise ValueError("Run identifier does not match its manifest")
+        if report and settings is not None:
+            if run in scored_runs:
+                raise ValueError("A sealed report cannot count toward multiple trials")
+            scored_runs.add(run)
         observed = backed_assertions(folder, report) if report else {}
         actual = {check["rule_id"]: check.get("actual") for check in report.get("assertions", [])}
         reported_outcomes = dict(observed)
         if report and jobs_dir is not None:
             job = PublicJob.model_validate(load(jobs_dir / (trial.trial + ".json")))
             observed, actual = rescore_observations(job, folder, report, observed)
+        reload_verified = backed_reload(folder, report, trial.required_reload_step) if trial.required_reload_step else None
+        if reload_verified is False and observed.get(trial.required_reload_step) in {"PASS", "FAIL"}:
+            observed[trial.required_reload_step] = "UNSUPPORTED_VERDICT"
         seeded = {key for key, outcome in trial.expected.items() if outcome == "FAIL"}
         detected = {key for key, outcome in observed.items() if outcome == "FAIL"}
         matched = {key for key in detected & seeded
                    if matches(trial.failure_signatures[key].observed, actual[key], trial.failure_signatures[key].match)}
-        complete = (all(observed.get(key) == outcome for key, outcome in trial.expected.items())
+        cleanup_verified = backed_removal(folder, report) if trial.require_verified_removal else None
+        complete = (cleanup_verified is not False and reload_verified is not False
+                    and all(observed.get(key) == outcome for key, outcome in trial.expected.items())
                     and detected == matched == seeded)
         rows.append({
             "trial": trial.trial, "application": trial.application, "mode": trial.mode, "variant": trial.variant,
@@ -265,7 +317,8 @@ def score(truth, manifest_dir, runs_dir, jobs_dir=None):
             "unverified_assertions": {key: observed.get(key, "MISSING") for key in trial.expected
                                       if observed.get(key) not in {"PASS", "FAIL"}},
             "stop_reason": report.get("stop_reason"),
-            "cleanup": report.get("cleanup", {}).get("outcome"), "elapsed_seconds": manifest.get("elapsed_seconds"),
+            "cleanup": report.get("cleanup", {}).get("outcome"), "required_removal_verified": cleanup_verified,
+            "required_reload_verified": reload_verified, "elapsed_seconds": manifest.get("elapsed_seconds"),
             "settings": manifest.get("settings"), "usage": report.get("budgets_used", {}),
             "provider_events": provider_counts(folder) if report else {},
         })
@@ -324,21 +377,26 @@ def main():
     if args.command == "run":
         cfg = ModelBrowserSettings()
         if args.seal:
-            from .evaluation_freeze import verify_job
+            from .evaluation_freeze import config_snapshot, verify_job
             chromium = verify_job(args.seal, args.job, Path(__file__).resolve().parents[1], cfg)
             cfg = cfg.model_copy(update={"expected_chromium": chromium})
-        run_public_job(PublicJob.model_validate(load(args.job)), cfg, args.attempt_manifest)
+        settings = config_snapshot(cfg) if args.seal else None
+        run_public_job(PublicJob.model_validate(load(args.job)), cfg, args.attempt_manifest, settings)
     else:
-        jobs_dir = None
+        if args.output.exists():
+            raise ValueError("Use a new output path to preserve previous scores")
+        jobs_dir = settings = None
         if args.seal:
             from .evaluation_freeze import hash_file
             receipt = load(args.truth.parent / "sealed-inputs.json")
             if receipt["public_seal"] != hash_file(args.seal) or receipt["truth"] != hash_file(args.truth):
                 raise ValueError("Score inputs differ from the evaluator seal")
             jobs_dir = args.seal.parent / "jobs"
-            if {path.stem: hash_file(path) for path in jobs_dir.glob("*.json")} != load(args.seal)["jobs"]:
+            frozen = load(args.seal)
+            settings = frozen["configuration"]
+            if {path.stem: hash_file(path) for path in jobs_dir.glob("*.json")} != frozen["jobs"]:
                 raise ValueError("Scoring jobs differ from the reviewed seal")
-        write(args.output, score(GroundTruth.model_validate(load(args.truth)), args.manifests, args.runs, jobs_dir))
+        write(args.output, score(GroundTruth.model_validate(load(args.truth)), args.manifests, args.runs, jobs_dir, settings))
 
 
 if __name__ == "__main__":

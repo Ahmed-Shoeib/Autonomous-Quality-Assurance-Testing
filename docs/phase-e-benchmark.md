@@ -2,6 +2,8 @@
 
 The two-target pilot is development evidence. The [machine-readable candidate matrix](phase-e-matrix.json) specifies five targets and 25 public objectives. A private release package and independently prepared holdout are required before freezing final measurement.
 
+Use the [case and reset review](phase-e-case-review.md), [contributor assignment](phase-e-contributor-assignment.md) and [launch and recovery runbook](phase-e-launch-runbook.md) for the readiness work. The [resource estimate](phase-e-resource-estimate.md) is based on saved development measurements.
+
 ## Public candidate matrix
 
 These are candidate objectives that a tester could legitimately know. Keep expected verdicts, defect variations, injected lines, evaluator credentials and reset controls in a separate evaluator package. A published objective does not reveal which attempt has an injected defect.
@@ -43,9 +45,10 @@ Run the schedule command from the candidate release checkout. Three modes, two c
 python -m qa_poc.evaluation_freeze schedule docs/phase-e-matrix.json <evaluator>/schedule.json
 ~~~
 
-For every opaque trial, the evaluator prepares a public job, then restores the agreed state before execution. Paired modes receive the same approved launch, stable target URL, data and features. The fixed arm alone receives its approved action script. Keep case pairing, seed labels, failure signatures and reset controls on the evaluator side. Use the schemas `qa_poc.evaluation_freeze.Review` for `review.json` and `qa_poc.experiments.GroundTruth` for `truth.json`. The review needs an independent owner, reviewed holdout digest, per-target fixture digests and reset protocols, exact Chromium version, locale, release ID, rate schedule revision and a private canary of at least 24 characters. The truth needs a verdict for each approved assertion and an observed failure signature for each seeded check. The seal verifies job completeness and parity, records run settings and code hashes, and keeps a private receipt of the inputs.
+For every opaque trial, the evaluator prepares a public job, then restores the agreed state before execution. Modes, variants and repetitions of a case receive the same approved launch, stable target URL, data and features. The fixed arm alone receives its approved action script, unchanged across variants and repetitions. Keep case pairing, seed labels, failure signatures and reset controls on the evaluator side. Use the schemas `qa_poc.evaluation_freeze.Review` for `review.json` and `qa_poc.experiments.GroundTruth` for `truth.json`. The review needs an independent owner, reviewed holdout digest, per-target fixture digests and reset protocols, exact Chromium version, locale, release ID, rate schedule revision and a private canary of at least 24 characters. The truth needs a verdict for each approved assertion and an observed failure signature for each seeded check. Match truth across modes and repeats of the same case and condition. Set `required_reload_step` for reload cases and `require_verified_removal` for the clean booking cleanup case. The seal verifies job completeness and parity, records run settings and code hashes, and keeps a private receipt of the inputs.
 
 ~~~powershell
+python -m qa_poc.evaluation_freeze seal docs/phase-e-matrix.json <runner> <evaluator> --check
 python -m qa_poc.evaluation_freeze seal docs/phase-e-matrix.json <runner> <evaluator>
 python -m qa_poc.experiments run <runner>/jobs/<trial>.json <runner>/attempts/<trial>.json --seal <runner>/seal.json
 python -m qa_poc.evaluation_freeze audit <runner> <evaluator>

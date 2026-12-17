@@ -97,3 +97,32 @@ def test_random_comparator_can_use_reviewed_javascript_submit():
         ]}
     })
     assert action.action == "submit" and action.ref == "g1-0"
+
+
+def test_score_requires_reload_evidence_and_confirmed_cleanup(tmp_path):
+    from qa_poc.experiments import write
+
+    attempts = tmp_path / "attempts"
+    attempts.mkdir()
+    runs = tmp_path / "runs"
+    folder = runs / "run_000000000001"
+    (folder / "api_evidence").mkdir(parents=True)
+    write(attempts / "trial.json", {"trial": "trial", "mode": "fixed", "run_id": folder.name})
+    write(folder / "ready.json", {})
+    write(folder / "report.json", {"run_id": folder.name, "assertions": [
+        {"rule_id": "reload", "outcome": "PASS", "action_id": "action_0003", "evidence_refs": ["ready.json"]}],
+        "cleanup": {"application_data": {"outcome": "REMOVED", "removal_verified": True,
+                                         "evidence": "api_evidence/reconciliation.json"}}})
+    truth = GroundTruth.model_validate({"trials": [{"trial": "trial", "mode": "fixed", "application": "fixture",
+        "variant": "clean", "expected": {"reload": "PASS"}, "required_reload_step": "reload",
+        "require_verified_removal": True}]})
+    score_row = lambda: score(truth, attempts, runs)["trials"][0]
+    assert score_row()["outcomes"] == {"reload": "UNSUPPORTED_VERDICT"}
+    (folder / "tool_events.jsonl").write_text(json.dumps(
+        {"proposal": {"goal_id": "reload", "tool": "reload"}, "result": {"ok": True, "action_id": "action_0002"}}
+    ) + "\n", encoding="utf-8")
+    assert score_row()["required_reload_verified"] is True
+    assert score_row()["correct_objective"] is False
+    write(folder / "api_evidence" / "reconciliation.json", {
+        "outcome": "REMOVED", "records": [{"outcome": "REMOVED", "after_status": 404}]})
+    assert score_row()["correct_objective"] is True

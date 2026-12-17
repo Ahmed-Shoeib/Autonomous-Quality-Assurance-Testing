@@ -1,0 +1,31 @@
+# Independent portal and evaluator assignment
+
+**Owner to be assigned by the team.** The independent contributor should prepare the portal and keep its implementation and variants outside the runner repository. The evaluator lead owns truth and scoring. A second team member should review the public jobs and independently confirm the evaluator boundary. Record names, dates and signoffs once people accept the work.
+
+## Work and deliverables
+
+| Work | Already available | Deliver privately |
+| --- | --- | --- |
+| Prepare the independent portal | The public matrix defines five normal QA objectives and supported capabilities | A versioned deployment with synthetic account and profile data, deterministic reset, stable public URL and approved read-only API and storage access for the consistency case. Deliver a deployment digest and evidence of an independently authored fixture. Keep source and build controls evaluator-only. |
+| Prepare the variants and truth | Public first-party fixtures, preliminary jobs, private schedule schema, and prior development examples | A clean and seeded state for each of 25 cases, per-case snapshots or repeatable reset instructions, independently observed expected verdicts, one precise observed failure signature per failing check, and supported or excluded operations agreed before running. Record clean and seeded observations and which other assertions should still pass. |
+| Provision evaluator storage | Runner wheel packaging checks and a canary audit command | Separate accounts or isolated worker and evaluator environments. Store schedule, review, oracle, fixture packages, image/source digests, pricing record, seed notes, reset controls and cleanup oracle in evaluator-only storage. Record permissions and an access test performed under the actual runner identity. |
+| Deliver review inputs | Draft generator, public matrix, seal and offline scorer | Publish opaque-ID public jobs with only approved launch inputs and fixed scripts for the fixed arm. Supply accounts through environment aliases via a separate approved channel. Deliver evaluator-only `review.json`, `truth.json` and the reset/deployment checklist. Preserve the evaluator receipt and access evidence beside the private package. |
+
+## Portal acceptance
+
+Show an ordinary login with a clean member session, viewing a synthetic profile, persisting a harmless profile edit, reading the corresponding API and stored value, and verifying an isolated guest view. Provide visible readiness markers such as a terminal status or stable route when appropriate. The runner supports an approved same-origin browser flow, configured same-origin API GET, read-only PostgreSQL single-row checks, and bounded forms. If a scenario requires a capability outside the reviewed runner, record the gap before assigning or scoring slots. Run the clean fixture again after reseeding and confirm the second start matches the first. No real user data is needed.
+
+## Oracle and parity review
+
+1. Use the [25-objective matrix](phase-e-matrix.json) and the [case review](phase-e-case-review.md). For each case, set a stable URL with neutral observable names. Clean and seeded deployments must present the same approved launch and fixed action script. Bind deployment variant and pristine state to the private schedule. Avoid a variant name in the URL, headers, UI fixture marker or public filenames.
+2. Derive expected outcomes from independent observations of the fixture. For a browser failure signature, use the approved assertion field and a distinctive invariant observed on the failing page after readiness. For API signatures use the observed status/value object shape. For PostgreSQL use the stored comparison value. Use `contains` only for string signatures and check the clean observation and plausible early/wrong-page observations cannot satisfy the signature. Record why a missing observation should be inconclusive.
+3. Confirm each seeded case has a known failing assertion and all verdict and signature maps match across modes/repetitions. Confirm a clean booking cleanup case requires verified removal and that sentinel records survive. Keep those independently checked records and replay/diagnosis notes. The repository supplies prior development examples only.
+4. Verify controls, aliases and readiness gates in submitted public drafts. Ensure the browser actions and API/DB profile exercise the advertised objective. For reload, session revocation and scoped cleanup, attach the specific operation evidence described in the case review so a static value or closed context cannot substitute for the claimed behavior.
+
+## Isolation and handover
+
+- Have the runner operator demonstrate access to exactly the deployment, approved API or read-only verifier connection and the runner output. Under the **actual runner identity**, attempt to **open** an evaluator-owned canary file and record the expected access denial without copying its content. Test that private reset endpoints and private source/build paths are inaccessible, including through any shared mounts or inherited credentials. Record the account or service principal, timestamp, paths or resource IDs, the exact result and the reviewer. A repository-local directory separation check does not establish those permissions.
+- Before publishing, have the evaluator audit the runner package with the private canary. Check package inventory, job text, deployment routes and runtime environment for evaluator-only paths, files or credentials. Audit outputs again after execution. Use an opaque user-facing receipt or run ID in the shared handoff and retain detailed logs privately.
+- Provide the evaluator with the versioned fixture IDs/digests and starting-state fingerprints, reset commands and verification query or assertion per target, mappings from case/condition to image and start state, rollback operator, review and truth files, and the provider pricing revision with input/output rates if approved. Ask the runner operator for the exact browser/locale and provider settings, keeping credentials out of the package.
+
+Compare the delivery with the [runbook](phase-e-launch-runbook.md). The release remains blocked until the independent portal, all trial jobs, the truth, deployment/reset proof, and the boundary signoff are present.

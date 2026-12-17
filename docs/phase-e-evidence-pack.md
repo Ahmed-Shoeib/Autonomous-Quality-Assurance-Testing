@@ -40,6 +40,12 @@ The bundled task reference also implements cooperating role-specific model activ
 
 Use [Phase E development progress](phase-e-progress.md) for verified local and provider evidence and [the benchmark procedure](phase-e-benchmark.md) for definitions and exact commands. The release appendix needs the sealed inputs and hashes, raw per-trial counts and variance, failure and provider records, diagnosis and cleanup disputes, and exact commands and environment versions for both machines. Transfer sanitized reports and artifact hashes. Keep private labels and credentials with the evaluator.
 
+## Readiness evidence to attach
+
+- The [case review](phase-e-case-review.md) documents 15 clean first-party draft rehearsals and the gaps for bundled tasks and the independent portal. Record actual deployed reset checks separately.
+- The [resource estimate](phase-e-resource-estimate.md) separates elapsed pilot trials from dashboard tool-event spans. The readiness-pilot extrapolation is about 58 minutes and 256,000 recorded model tokens before resets. The multistep sizing case is about 2 hours 38 minutes and 987,000 tokens. Replace projections with measured duration, resource usage and provider metering after the evaluation.
+- The independent contributor hands over private fixture digests, observations, oracle and isolation signoff via the [assignment](phase-e-contributor-assignment.md). Add release/package hashes and the evaluator receipt from the [runbook](phase-e-launch-runbook.md) before counting any final run.
+
 ## Submission and demonstration
 
 Demonstrate plan approval on an unfamiliar controlled target, meaningful browser interaction, a reproduced functional discrepancy, recovery and saved evidence. Show one configured cross-layer verification and the record ownership evidence that drives cleanup. State which operations were model-selected and which were deterministic. Keep Studio browser cleanup, server-session revocation and business-record disposition separate. The Phase C Studio server-session and business-data limitations remain open.

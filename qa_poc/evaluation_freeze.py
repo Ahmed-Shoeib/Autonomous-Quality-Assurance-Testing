@@ -24,6 +24,8 @@ class Case(Contract):
     id: str = Field(pattern=r"^[a-z][a-z0-9-]+$")
     objective: str
     expected: str
+    requires_removal: bool = False
+    requires_reload: bool = False
 
 
 class Target(Contract):
@@ -129,7 +131,10 @@ def seal(matrix, review, truth, public, private, repo, cfg):
         raise ValueError("Fixture version and independent holdout evidence are required")
     jobs_dir = public / "jobs"
     entries = {}
-    pairs = {}
+    case_specs = {case.id: case for target in matrix.targets for case in target.cases}
+    full_stack = {target.id for target in matrix.targets if target.full_stack}
+    covered_stack = set()
+    launches, signatures, scripts = {}, {}, {}
     observed = set()
     oracles = {row.trial: row for row in truth.trials}
     metadata = {row.trial: row for row in review.trials}
@@ -149,18 +154,45 @@ def seal(matrix, review, truth, public, private, repo, cfg):
                 raise ValueError("Keep reviewed source hints in a separate assisted cohort")
         if set(oracle.expected) != checks:
             raise ValueError("Private oracle must cover every reviewed check")
-        pair_key = (trial.case, trial.variant, trial.repeat)
-        slot = (*pair_key, job.mode)
+        profile = job.launch.verification
+        if profile and {check.layer for check in profile.checks} == {"api", "database"}:
+            covered_stack.add(oracle.application)
+        case = case_specs[trial.case]
+        if case.requires_reload and not oracle.required_reload_step:
+            raise ValueError("The reload objective needs a reviewed step with reload evidence")
+        if oracle.required_reload_step and not any(
+            step.id == oracle.required_reload_step and "reload" in step.actions for step in plan.steps
+        ):
+            raise ValueError("The approved plan does not permit the required reload")
+        if case.requires_removal:
+            if not (profile and profile.resources and profile.resources.remove):
+                raise ValueError("The case requires an approved removal profile")
+            if trial.variant == "clean" and not oracle.require_verified_removal:
+                raise ValueError("The clean objective must require confirmed removal")
+        slot = (trial.case, trial.variant, trial.repeat, job.mode)
         if slot in observed:
             raise ValueError("Multiple trials occupy one comparison slot")
         observed.add(slot)
+        # Variants and repetitions share the same public view and fixed script;
+        # only the evaluator changes the deployed state behind the stable URL.
         digest = digest_bytes(job.launch.model_dump_json().encode())
-        if pairs.setdefault(pair_key, digest) != digest:
-            raise ValueError("Paired modes must receive the same approved launch")
+        if launches.setdefault(trial.case, digest) != digest:
+            raise ValueError("All slots of a case must receive the same approved launch")
+        signature = (oracle.expected, oracle.failure_signatures, oracle.require_verified_removal,
+                     oracle.required_reload_step)
+        if signatures.setdefault((trial.case, trial.variant), signature) != signature:
+            raise ValueError("Truth and failure signatures must agree across modes and repetitions")
+        if job.mode == "fixed":
+            if len(job.fixed) > cfg.max_actions:
+                raise ValueError("Fixed script exceeds the shared action ceiling")
+            if scripts.setdefault(trial.case, job.fixed) != job.fixed:
+                raise ValueError("Use the same fixed script across variants and repetitions")
         entries[job.trial] = hash_file(path)
     required = set(product(cases, VARIANTS, range(1, 4), MODES))
     if observed != required or set(entries) != set(oracles) or set(entries) != set(metadata) or len(metadata) != len(review.trials):
         raise ValueError("Missing or extra trial slots in the frozen campaign")
+    if not full_stack <= covered_stack:
+        raise ValueError("Each designated full-stack target needs an approved UI/API/DB case")
     check_canary(public, review.private_canary)
     return {"release": review.release, "jobs": entries, "configuration": config_snapshot(cfg),
             "implementation_digest": code_digest(repo), "locale": review.locale, "chromium": review.chromium}
@@ -184,6 +216,7 @@ def main():
     sealing = commands.add_parser("seal")
     for name in ("matrix", "runner", "evaluator"):
         sealing.add_argument(name, type=Path)
+    sealing.add_argument("--check", action="store_true", help="Validate without writing a seal or receipt")
     audit = commands.add_parser("audit")
     audit.add_argument("runner", type=Path)
     audit.add_argument("evaluator", type=Path)
@@ -199,14 +232,18 @@ def main():
         check_canary(args.runner, review.private_canary)
     else:
         output = args.runner / "seal.json"
-        if output.exists():
-            raise ValueError("Use a new runner package to revise the seal")
+        receipt = args.evaluator / "sealed-inputs.json"
+        if not args.check and (output.exists() or receipt.exists()):
+            raise ValueError("Use new runner and evaluator packages to revise the seal")
         matrix = Matrix.model_validate(load(args.matrix))
         truth = GroundTruth.model_validate(load(args.evaluator / "truth.json"))
         frozen = seal(matrix, review, truth, args.runner, args.evaluator,
                       Path(__file__).resolve().parents[1], ModelBrowserSettings())
+        if args.check:
+            print(f'Validated {len(frozen["jobs"])} reviewed slots. No seal written.')
+            return
         write(output, frozen)
-        write(args.evaluator / "sealed-inputs.json", {"public_seal": hash_file(output),
+        write(receipt, {"public_seal": hash_file(output),
               "matrix": hash_file(args.matrix), "review": hash_file(args.evaluator / "review.json"),
               "truth": hash_file(args.evaluator / "truth.json")})
 

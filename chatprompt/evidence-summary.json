@@ -892,6 +892,21 @@
           "cleanup": "PASS"
         }
       ]
+    },
+    "readiness_followup": {
+      "published_base": "c41a008",
+      "implementation_digest": "d21ac46c6f4a84a3d0ccf65a90086c345aaf7d956d5b52d1af2d79b3c8c42c9e",
+      "wheel_sha256": "d86dc3bec08bca954dd0d2b84e323eda7196def0e648517574cd8719849a1382",
+      "development_regression_passed": 81,
+      "three_build_reference": "evaluation_f7c6b057da",
+      "clean_fixed_drafts_verified": 15,
+      "generic_task_cases_pending": 5,
+      "independent_portal_cases_pending": 5,
+      "final_campaign_started": false,
+      "case_review": "docs/phase-e-case-review.md",
+      "contributor_assignment": "docs/phase-e-contributor-assignment.md",
+      "resource_estimates": "docs/phase-e-resource-estimate.md",
+      "runbook": "docs/phase-e-launch-runbook.md"
     }
   }
 }
