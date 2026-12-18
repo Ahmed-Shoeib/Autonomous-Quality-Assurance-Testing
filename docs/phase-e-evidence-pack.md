@@ -42,7 +42,8 @@ Use [Phase E development progress](phase-e-progress.md) for verified local and p
 
 ## Readiness evidence to attach
 
-- The [case review](phase-e-case-review.md) documents 15 clean first-party draft rehearsals and the gaps for bundled tasks and the independent portal. Record actual deployed reset checks separately.
+- The [case review](phase-e-case-review.md) documents 20 clean first-party candidates, including five bundled-task runs through the generic runner. The portal still needs independent preparation. Record deployed reset checks separately.
+- The [public-site rehearsal](phase-e-public-site.md) records live SauceDemo login and cart persistence/removal, including two blocked navigation attempts. Present this as supplemental generalization evidence outside the seeded benchmark.
 - The [resource estimate](phase-e-resource-estimate.md) separates elapsed pilot trials from dashboard tool-event spans. The readiness-pilot extrapolation is about 58 minutes and 256,000 recorded model tokens before resets. The multistep sizing case is about 2 hours 38 minutes and 987,000 tokens. Replace projections with measured duration, resource usage and provider metering after the evaluation.
 - The independent contributor hands over private fixture digests, observations, oracle and isolation signoff via the [assignment](phase-e-contributor-assignment.md). Add release/package hashes and the evaluator receipt from the [runbook](phase-e-launch-runbook.md) before counting any final run.
 

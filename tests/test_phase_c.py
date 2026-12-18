@@ -150,3 +150,17 @@ def test_cancellation_and_no_progress_are_bounded(tmp_path):
         assert "No progress" in no_progress["stop_reason"]
         assert no_progress["assertions"][0]["outcome"] == "INCONCLUSIVE"
         assert not counts
+
+
+def test_slow_read_only_navigation_completes_before_run_deadline(tmp_path):
+    import time
+    from phase_e_sites import serve
+
+    def respond(*_):
+        time.sleep(4.2)
+        return 200, "<h1>Slow page ready</h1>", {}
+
+    with serve(respond) as url:
+        workflow = plan(url, [step("slow_page", "Slow page ready", [])])
+        report, _ = run_reviewed_workflow(config(tmp_path), workflow, chooser=Script([action("check")]))
+    assert report["assertions"][0]["outcome"] == "PASS"

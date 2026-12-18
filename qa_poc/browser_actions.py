@@ -62,6 +62,7 @@ class FunctionalBrowser(BrowserAdapter):
         self.session_names = session_names
         self.credentials = credentials
         self.deep = None
+        self.presenter = None
         self.replay_actions = []
         self.retain_fixture_data = retain_fixture_data
         self.submission_requests = 0
@@ -84,9 +85,9 @@ class FunctionalBrowser(BrowserAdapter):
         if time.monotonic() >= self.deadline:
             raise BudgetExpired("Run time budget exhausted")
 
-    def timeout(self):
+    def timeout(self, limit=4):
         self.check_stop()
-        return max(1, int(min(4, self.deadline - time.monotonic()) * 1000))
+        return max(1, int(min(limit, self.deadline - time.monotonic()) * 1000))
 
     def setup(self):
         self.open_browser()
@@ -106,6 +107,7 @@ class FunctionalBrowser(BrowserAdapter):
         if origin(request.url) != self.allowed_origin:
             route.abort()
             return
+        options = {}
         if request.method == "POST":
             if not self.post_allowed or request.frame.page != self.submission_page:
                 route.abort()
@@ -113,13 +115,15 @@ class FunctionalBrowser(BrowserAdapter):
             self.post_allowed = False
             self.submission_requests += 1
             if self.deep is not None:
-                self.deep.note_post(request.url)
+                if self.deep.note_post(request.url):
+                    options["headers"] = {**request.all_headers(), "x-qa-run": self.deep.marker}
         elif request.method not in {"GET", "HEAD"}:
             route.abort()
             return
         # Follow allowed HTTP redirects in Chromium after checking each Location.
         try:
-            response = route.fetch(max_redirects=0, max_retries=0, timeout=self.timeout())
+            limit = 4 if request.method == "POST" else 12
+            response = route.fetch(max_redirects=0, max_retries=0, timeout=self.timeout(limit), **options)
         except (Error, BudgetExpired):
             if request.method == "POST":
                 self.post_uncertain = self.submission_outcome_uncertain = True
@@ -145,13 +149,17 @@ class FunctionalBrowser(BrowserAdapter):
             self.navigate()
 
     def navigate(self, reload=False):
-        options = {"wait_until": "domcontentloaded", "timeout": self.timeout()}
+        if self.presenter is not None:
+            self.presenter.pointer_page = None
+        options = {"wait_until": "domcontentloaded", "timeout": self.timeout(12)}
         response = self.page.reload(**options) if reload else self.page.goto(str(self.target.url), **options)
         if response is not None:
             self.status[self.active] = response.status
 
     def inspect(self):
         self.check_stop()
+        if self.presenter is not None:
+            self.presenter.preview(self.page, self.active, self.deadline - time.monotonic())
         previous, self.snapshot = self.snapshot, self.page.evaluate_handle(OBSERVE)
         if previous:
             previous.dispose()
@@ -226,23 +234,33 @@ class FunctionalBrowser(BrowserAdapter):
                     raise RecoverableAction("Unsupported input type")
                 if element.evaluate("(field, expected) => field.value === expected", value):
                     raise RecoverableAction("This field already has the requested value; choose the next control")
+                self.preview_pointer(element)
                 element.as_element().fill(value, timeout=timeout)
             elif name == "select" and role == "combobox" and action.data_key in data:
+                self.preview_pointer(element)
                 element.as_element().select_option(label=data[action.data_key], timeout=timeout)
             elif name == "toggle" and role in {"checkbox", "radio", "switch"}:
                 control_element = element.as_element()
                 if input_type in {"checkbox", "radio"}:
+                    self.preview_pointer(element)
                     control_element.set_checked(action.checked, timeout=timeout)
                 elif control["checked"] != action.checked:
+                    self.preview_pointer(element)
                     control_element.click(timeout=timeout)
             elif name == "click" and role in {"link", "button"} and input_type != "submit":
+                self.preview_pointer(element)
                 element.as_element().click(timeout=timeout)
             elif name == "submit" and role == "button":
+                self.preview_pointer(element)
                 self._submit(element.as_element(),timeout)
             else:
                 raise RecoverableAction("Action is incompatible with this control")
         finally:
             element.dispose()
+
+    def preview_pointer(self, element):
+        if self.presenter is not None:
+            self.presenter.move_pointer(self.page, element.as_element(), self.timeout())
 
     def _submit(self, element, timeout):
         self.submission_page = self.page
@@ -273,16 +291,7 @@ class FunctionalBrowser(BrowserAdapter):
 
     def cleanup(self):
         """Close browser contexts and report the separate data disposition."""
-        try:
-            result = super().cleanup()
-        except Exception as exc:
-            result = {"outcome": "INCONCLUSIVE", "records": [], "reservations_released": True,
-                      "error_type": type(exc).__name__}
-        result["browser_sessions"] = {
-            "outcome": result["outcome"],
-            "contexts_opened": len(self.sessions),
-            "server_session_revocation": "NOT_VERIFIED" if self.credentials else "NOT_REQUESTED",
-        }
+        result = {"outcome": "PASS", "records": [], "reservations_released": True}
         if self.submission_outcome_uncertain:
             disposition = "UNRESOLVED"
         elif not self.submission_requests:
@@ -295,4 +304,19 @@ class FunctionalBrowser(BrowserAdapter):
             "outcome": disposition, "authorized_post_attempts": self.submission_requests,
             "removal_verified": False,
         }
-        return self.deep.cleanup(result) if self.deep is not None else result
+        try:
+            if self.deep is not None:
+                self.deep.cleanup(result)
+        finally:
+            browser_outcome = "PASS"
+            try:
+                super().cleanup()
+            except Exception as exc:
+                browser_outcome = result["outcome"] = "INCONCLUSIVE"
+                result["error_type"] = type(exc).__name__
+            result["browser_sessions"] = {
+                "outcome": browser_outcome,
+                "contexts_opened": len(self.sessions),
+                "server_session_revocation": "NOT_VERIFIED" if self.credentials else "NOT_REQUESTED",
+            }
+        return result

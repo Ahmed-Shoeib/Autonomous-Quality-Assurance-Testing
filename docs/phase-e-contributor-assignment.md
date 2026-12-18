@@ -2,6 +2,8 @@
 
 **Owner to be assigned by the team.** The independent contributor should prepare the portal and keep its implementation and variants outside the runner repository. The evaluator lead owns truth and scoring. A second team member should review the public jobs and independently confirm the evaluator boundary. Record names, dates and signoffs once people accept the work.
 
+The twenty first-party candidates, including the five bundled-task jobs, now have clean generic fixed-runner evidence. The independent contributor still owes the separately authored portal deployment, its stable origin and digest, synthetic account aliases, the five reviewed public jobs, the matching clean and seeded states, and a verified reset procedure. The evaluator still owes the private 25-case truth and failure signatures, actual deployment resets and fingerprints, all 450 approved job instances, runtime and pricing records, and the access-isolation signoff under the runner identity. Keep the portal source, defect labels, variant mappings and reset controls evaluator-only.
+
 ## Work and deliverables
 
 | Work | Already available | Deliver privately |
@@ -19,7 +21,7 @@ Show an ordinary login with a clean member session, viewing a synthetic profile,
 
 1. Use the [25-objective matrix](phase-e-matrix.json) and the [case review](phase-e-case-review.md). For each case, set a stable URL with neutral observable names. Clean and seeded deployments must present the same approved launch and fixed action script. Bind deployment variant and pristine state to the private schedule. Avoid a variant name in the URL, headers, UI fixture marker or public filenames.
 2. Derive expected outcomes from independent observations of the fixture. For a browser failure signature, use the approved assertion field and a distinctive invariant observed on the failing page after readiness. For API signatures use the observed status/value object shape. For PostgreSQL use the stored comparison value. Use `contains` only for string signatures and check the clean observation and plausible early/wrong-page observations cannot satisfy the signature. Record why a missing observation should be inconclusive.
-3. Confirm each seeded case has a known failing assertion and all verdict and signature maps match across modes/repetitions. Confirm a clean booking cleanup case requires verified removal and that sentinel records survive. Keep those independently checked records and replay/diagnosis notes. The repository supplies prior development examples only.
+3. Confirm each seeded case has a known failing assertion and all verdict and signature maps match across modes/repetitions. Confirm the clean booking cleanup and bundled-task edit/delete cases require verified removal and that sentinel records survive. Keep those independently checked records and replay/diagnosis notes. The repository supplies development evidence and candidate plans.
 4. Verify controls, aliases and readiness gates in submitted public drafts. Ensure the browser actions and API/DB profile exercise the advertised objective. For reload, session revocation and scoped cleanup, attach the specific operation evidence described in the case review so a static value or closed context cannot substitute for the claimed behavior.
 
 ## Isolation and handover

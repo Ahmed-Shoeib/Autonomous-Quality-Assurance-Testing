@@ -10,7 +10,8 @@ li{display:flex;align-items:center;gap:.3rem;margin:1rem 0}li input{flex:1;min-w
 <label>Username <input id="username" data-testid="username" autocomplete="username" required></label>
 <label>Password <input id="password" data-testid="password" type="password" autocomplete="current-password" required></label>
 <button data-testid="login" type="submit">Sign in</button></form></section>
-<section id="task-panel" hidden><button id="logout" data-testid="logout">Sign out</button><h2>Your tasks</h2>
+<section id="task-panel" hidden><button id="logout" data-testid="logout">Sign out</button><button id="revoke-others" type="button">Sign out other sessions</button><h2>Your tasks</h2>
+<p id="task-state" role="status" aria-live="polite"></p>
 <form id="task-form"><label>Task title <input id="new-title" data-testid="new-title" maxlength="200" required></label>
 <button data-testid="create" type="submit">Create task</button></form>
 <p>Last created task: <output id="last-created"></output></p><ul id="task-list"></ul></section>

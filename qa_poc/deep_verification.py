@@ -8,6 +8,7 @@ import httpx
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
+from playwright.sync_api import Error as BrowserError
 
 from .contracts import AssertionSpec, Capability, TestPlan
 from .deep_contracts import ApiCheck, DatabaseCheck
@@ -81,26 +82,46 @@ class Support:
         status, value, _ = self.read_http(path, **kwargs)
         return status, value
 
-    def read_http(self, path, **kwargs):
+    def session_headers(self, path, session=None):
+        name = session or self.profile.api_session
+        if not name:
+            return {}
+        try:
+            url = str(self.client.base_url.join(path))
+            cookies = self.browser.sessions[name].context.cookies([url])
+        except (BrowserError, KeyError) as exc:
+            raise EvidenceUnavailable("Reviewed browser session is unavailable") from exc
+        # Use cookies only for this validated same-origin request. Never persist them.
+        sensitive = tuple(cookie["value"] for cookie in cookies if len(cookie["value"]) >= 16)
+        self.store.secret_values = tuple(dict.fromkeys((*self.store.secret_values, *sensitive)))
+        value = "; ".join(f'{cookie["name"]}={cookie["value"]}' for cookie in cookies)
+        return {"Cookie": value}
+
+    def read_http(self, path, *, session=None, **kwargs):
         if self.client is None:
             raise EvidenceUnavailable("API capability unavailable")
-        with self.client.stream("GET", path, **kwargs) as response:
-            raw = bytearray()
-            for part in response.iter_bytes():
-                raw.extend(part)
-                if len(raw) > 262144:
-                    raise EvidenceUnavailable("API response exceeds evidence limit")
-            try:
-                value = json.loads(raw)
-            except (ValueError, UnicodeError):
-                value = None
-            return response.status_code, value, response.headers.get("etag")
+        try:
+            with self.client.stream("GET", path, headers=self.session_headers(path, session), **kwargs) as response:
+                raw = bytearray()
+                for part in response.iter_bytes():
+                    raw.extend(part)
+                    if len(raw) > 262144:
+                        raise EvidenceUnavailable("API response exceeds evidence limit")
+                try:
+                    value = json.loads(raw)
+                except (ValueError, UnicodeError):
+                    value = None
+                return response.status_code, value, response.headers.get("etag")
+        finally:
+            self.client.cookies.clear()
 
     def note_post(self, url):
         policy = self.profile.resources
         if policy and urlsplit(url).path == policy.submit_path:
             self.business_submissions += 1
             self.save_tracking()
+            return policy.marker_in_header
+        return False
 
     def save_tracking(self):
         self.store.write("resource_tracking.json", {"run_id": self.marker,
@@ -138,7 +159,7 @@ class Support:
                 status, schema = self.get_json(self.profile.openapi_path)
                 if status != 200 or not isinstance(value_at(schema, ["paths", check.path, "get"]), dict):
                     raise EvidenceUnavailable("GET operation is missing in the reviewed API schema")
-            status, body = self.get_json(path)
+            status, body = self.get_json(path, session=check.session)
             if status != check.status:
                 return False, {"status": status}, {"status": check.status, "value": check.expected}
             value = value_at(body, check.field)
@@ -207,12 +228,19 @@ class Support:
                 action_id=action_id, evidence_refs=[ref])
             self.log_check(check, Outcome.INCONCLUSIVE, ref, ok=False)
             return
-        ref = save_evidence(board, self.store, category, action_id,
-                            {"expected": expected, "observed": actual, "match": check.match})
+        evidence = {"expected": expected, "observed": actual, "match": check.match}
+        if isinstance(check, ApiCheck):
+            session = check.session or self.profile.api_session
+            if session:
+                evidence["browser_session"] = session
+        ref = save_evidence(board, self.store, category, action_id, evidence)
         result = board.record_assertion(check.id, passed, expected, actual, [ref], action_id)
         self.log_check(check, result.outcome, ref, ok=True)
 
     def repeat_check(self, check):
+        if isinstance(check, ApiCheck) and (check.session or self.profile.api_session):
+            return {"outcome": "INCONCLUSIVE", "starting_state": "Fresh read required", "steps": [],
+                    "reason": "This check requires its authenticated browser session"}
         try:
             if isinstance(check, ApiCheck):
                 self.client.cookies.clear()
@@ -296,10 +324,12 @@ class Support:
             return {"id": key, "outcome": "UNRESOLVED"}
         try:
             # This configured cleanup endpoint must enforce the strong version precondition.
-            with self.client.stream("DELETE", path, headers={"If-Match": version}) as response:
+            with self.client.stream("DELETE", path, headers={**self.session_headers(path), "If-Match": version}) as response:
                 delete_status = response.status_code
         except httpx.HTTPError:
             delete_status = None
+        finally:
+            self.client.cookies.clear()
         status, _, _ = self.read_http(path)
         return {"id": key, "outcome": "REMOVED" if status == 404 else "UNRESOLVED",
                 "delete_status": delete_status, "after_status": status}

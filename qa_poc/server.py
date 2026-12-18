@@ -5,7 +5,7 @@ import json
 import secrets
 import time
 from pathlib import Path
-from fastapi import FastAPI, Cookie, Depends, HTTPException, Request, Response
+from fastapi import FastAPI, Cookie, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import (Boolean, Column, Integer, MetaData, String, Table, Text,
@@ -110,10 +110,24 @@ def create_app():
             conn.execute(delete(sessions).where(sessions.c.digest == hashlib.sha256(qa_session.encode()).hexdigest()))
         response.delete_cookie("qa_session")
 
+    @app.post("/api/sessions/revoke-others", status_code=204)
+    def revoke_other_sessions(user: str = Depends(identity), qa_session: str = Cookie()):
+        current = hashlib.sha256(qa_session.encode()).hexdigest()
+        with engine.begin() as conn:
+            conn.execute(delete(sessions).where(sessions.c.identity == user, sessions.c.digest != current))
+
     @app.get("/api/tasks")
-    def list_tasks(user: str = Depends(identity)):
+    def list_tasks(user: str = Depends(identity), run_id: str | None = None):
+        query = select(tasks).where(tasks.c.owner == user)
+        if run_id is not None:
+            query = query.where(tasks.c.run_id == run_id)
         with engine.connect() as conn:
-            return [dict(r) for r in conn.execute(select(tasks).where(tasks.c.owner == user).order_by(tasks.c.id)).mappings()]
+            return [dict(r) for r in conn.execute(query.order_by(tasks.c.id)).mappings()]
+
+    def task_etag(task):
+        value = hashlib.sha256(json.dumps(task, sort_keys=True).encode()).hexdigest()
+        return f'"{value}"'
+
 
     @app.post("/api/tasks", status_code=201)
     def create_task(body: NewTask, request: Request, user: str = Depends(identity)):
@@ -124,13 +138,15 @@ def create_app():
         return find_task(task_id)
 
     @app.get("/api/tasks/{task_id}")
-    def get_task(task_id: int, user: str = Depends(identity)):
+    def get_task(task_id: int, response: Response, user: str = Depends(identity)):
         task = find_task(task_id)
         if task["owner"] != user:
             raise HTTPException(403, "Owner required")
+        response.headers["ETag"] = task_etag(task)
         return task
 
     @app.patch("/api/tasks/{task_id}")
+    @app.post("/api/tasks/{task_id}/edit")
     def edit_task(task_id: int, body: EditTask, user: str = Depends(identity)):
         task = find_task(task_id)
         if not may_edit(task["owner"], user):
@@ -143,11 +159,15 @@ def create_app():
         return find_task(task_id)
 
     @app.delete("/api/tasks/{task_id}", status_code=204)
-    def delete_task(task_id: int, user: str = Depends(identity)):
-        task = find_task(task_id)
-        if task["owner"] != user:
-            raise HTTPException(403, "Owner required")
+    def delete_task(task_id: int, user: str = Depends(identity), if_match: str | None = Header(default=None)):
         with engine.begin() as conn:
+            task = conn.execute(select(tasks).where(tasks.c.id == task_id).with_for_update()).mappings().first()
+            if task is None:
+                raise HTTPException(404, "Task not found")
+            if task["owner"] != user:
+                raise HTTPException(403, "Owner required")
+            if if_match is not None and not hmac.compare_digest(if_match.encode(), task_etag(dict(task)).encode()):
+                raise HTTPException(412, "Task version changed")
             conn.execute(delete(tasks).where(tasks.c.id == task_id))
 
     return app

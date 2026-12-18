@@ -27,7 +27,8 @@ def main():
             from .browser_workflow import run_reviewed_workflow
             launch = BrowserLaunch.model_validate(payload["launch"])
             run_reviewed_workflow(cfg, launch.plan, credentials=launch.resolve_credentials(),
-                                  verification=launch.verification, run_id=settings["dashboard_run_id"])
+                                  verification=launch.verification, run_id=settings["dashboard_run_id"],
+                                  live_stream_dir=control)
         else:
             run_one(cfg, payload["mode"])
     finally:

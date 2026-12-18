@@ -907,6 +907,89 @@
       "contributor_assignment": "docs/phase-e-contributor-assignment.md",
       "resource_estimates": "docs/phase-e-resource-estimate.md",
       "runbook": "docs/phase-e-launch-runbook.md"
+    },
+    "bundled_task_generic_verification": {
+      "published_base": "fec860a",
+      "implementation_digest": "5787b26fbf3ab03eae3c3a05f8ec8b0bb58deef411cd4fcc6c3e4f6658b22ddd",
+      "execution_mode": "browser_fixed",
+      "llm_execution": "NOT_REQUESTED",
+      "clean_jobs_passed": 5,
+      "runs": {
+        "session_revocation": "run_ba36a3cb9d00",
+        "reload": "run_83d20050908b",
+        "cross_layer": "run_889585bfd6cb",
+        "ownership": "run_a460d70292c2",
+        "edit_delete": "run_37f46cd566d6"
+      },
+      "independent_portal_jobs_pending": 5,
+      "campaign_started": false,
+      "report": "docs/phase-e-case-review.md",
+      "integration_tests_passed": 82,
+      "legacy_regression_reference": "evaluation_2d866c0638",
+      "regression_runs": {
+        "cross_layer": "run_291b9aac2451",
+        "edit_delete": "run_b9d1a56c67d2",
+        "ownership": "run_9ae003c9d04c",
+        "reload": "run_fd17c4e3351c",
+        "session_revocation": "run_7d8865106d9e"
+      }
+    },
+    "public_site_rehearsal": {
+      "target": "https://www.saucedemo.com/",
+      "report": "docs/phase-e-public-site.md",
+      "implementation_digest": "7c837e24050c6ea52d417672da2cebb794f07d39bbe40f45ad971ec95c461999",
+      "test_count": 14,
+      "counts_toward_controlled_campaign": false,
+      "attempts": [
+        {
+          "run_id": "run_e597d9127669",
+          "assertions": {
+            "login-inventory": "PASS"
+          },
+          "linked_model_calls": 4,
+          "model_tokens": 5489,
+          "provider_events": {}
+        },
+        {
+          "run_id": "run_d5646bf7f3b7",
+          "assertions": {
+            "login": "BLOCKED",
+            "add_and_verify": "BLOCKED",
+            "reload_persist": "BLOCKED",
+            "remove_and_empty": "BLOCKED"
+          },
+          "linked_model_calls": 0,
+          "model_tokens": 0,
+          "provider_events": {}
+        },
+        {
+          "run_id": "run_045af49e85db",
+          "assertions": {
+            "login": "BLOCKED",
+            "add_and_verify": "BLOCKED",
+            "reload_persist": "BLOCKED",
+            "remove_and_empty": "BLOCKED"
+          },
+          "linked_model_calls": 0,
+          "model_tokens": 0,
+          "provider_events": {}
+        },
+        {
+          "run_id": "run_6296cc079e97",
+          "assertions": {
+            "login": "PASS",
+            "add_and_verify": "PASS",
+            "reload_persist": "PASS",
+            "remove_and_empty": "PASS"
+          },
+          "linked_model_calls": 11,
+          "model_tokens": 17522,
+          "provider_events": {
+            "429": 7,
+            "400": 1
+          }
+        }
+      ]
     }
   }
 }

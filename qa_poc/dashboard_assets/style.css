@@ -5,3 +5,14 @@
 
 body{font-size:16px}.page-heading p{font-size:16px}.button{font-size:14px}.button.small{font-size:13px}.event-body p{font-size:13px}.event-meta,.event-body details{font-size:12px}.check-item,.history-table td,.report-check summary,.finding p,.finding li,.report-check .detail-content{font-size:14px}.report-meta,.report-stat span,.scope-note p,.secondary-text{font-size:12px}.report-content pre{font-size:13px}.browser-footer,.browser-chrome,.empty-caption{font-size:12px}.empty-browser p{font-size:14px}.sidebar-bottom small{font-size:11px}.sidebar-link{font-size:12px}.eyebrow{font-size:11px}.budget-summary span,.score span,.subtle-tag,.badge{font-size:12px}.budget-summary strong{font-size:14px}.check-list{column-gap:12px}.check-item{flex-wrap:wrap}.agent-top .badge{font-size:11px}.history-table th{font-size:12px}.activity-feed{padding-bottom:12px}.filter{font-size:12px}
 @media(max-width:700px){.page-heading p{font-size:14px}.event-body p{font-size:12px}.badge{font-size:10px}.button{font-size:13px}.browser-footer{font-size:10px}.budget-summary strong{font-size:12px}.score span{font-size:10px}.check-item{font-size:12px}.subtle-tag{font-size:10px}.filter{font-size:11px}.secondary-text{font-size:11px}.sidebar-bottom{display:none}}
+
+.generic-advanced { border: 1px solid var(--border); border-radius: .6rem; padding: .75rem; }
+.generic-advanced summary { cursor: pointer; }
+.generic-plan-actions { padding: 0; justify-content: flex-start; border: 0; }
+#live-pointer {
+  position: absolute; top: 0; left: 0; width: 18px; height: 18px;
+  border-radius: 50%; background: #f43f5e; border: 3px solid #fff;
+  box-shadow: 0 0 0 2px #be123c, 0 2px 8px #0005;
+  pointer-events: none; transition: transform 320ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) { #live-pointer { transition: none; } }

@@ -33,6 +33,8 @@ class BrowserLaunch(Contract):
         profile = self.verification
         if profile is not None:
             extend_plan(self.plan.assertion_plan(), profile)
+            if not profile.browser_sessions() <= self.credentials.keys():
+                raise ValueError("Each reviewed API browser session needs a configured test account")
             for name in (profile.api_token_env, profile.database_url_env):
                 if name and not name.startswith(("QA_VERIFIER_", "QA_STAGING_")):
                     raise ValueError("Use a local verifier or staging credential reference")

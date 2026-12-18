@@ -92,13 +92,80 @@ def booking():
     }
 
 
-def drafts(matrix, urls, booking_profile):
+TASK_TITLE = "Phase E sample task"
+EDIT_TITLE = "Phase E revised task"
+TASK_ACCOUNTS = {name: {"username": f"QA_BROWSER_TASK_{identity}_USER",
+                       "password": f"QA_BROWSER_TASK_{identity}_PASSWORD"}
+                 for name, identity in (("member", "A"), ("old", "A"), ("other", "B"))}
+TASK_RESOURCES = {"submit_path": "/api/tasks", "marker_in_header": True,
+                  "lookup_path": "/api/tasks", "lookup_parameter": "run_id",
+                  "id_field": "id", "owner_field": "run_id", "item_path": "/api/tasks/{id}", "remove": True}
+
+
+def task_cases():
+    def login(id, session, after=(), expected="Your tasks"):
+        return case_step(id, expected, [("fill", "Username", "username"),
+                         ("fill", "Password", "password"), ("submit", "Sign in"), WAIT, CHECK],
+                         status=True, needs_login=True, session=session, depends_on=after)
+
+    ready = login("member_ready", "member")
+    created = case_step("created", f"{TASK_TITLE} - incomplete",
+                        [("fill", "Task title", "title"), ("submit", "Create task"), WAIT, CHECK],
+                        status=True, session="member", depends_on=["member_ready"])
+    reload = case_step("reloaded", f"{TASK_TITLE} - incomplete", [("reload",), WAIT, CHECK],
+                       status=True, session="member", depends_on=["created"])
+    edited = case_step("edited", f"{EDIT_TITLE} - incomplete",
+                        [("fill", f"Title for {TASK_TITLE}", "revised"),
+                         ("submit", f"Save {TASK_TITLE}"), WAIT, CHECK],
+                        status=True, session="member", depends_on=["created"])
+    revoke = case_step("revoked", "Other sessions signed out", [("submit", "Sign out other sessions"), WAIT, CHECK],
+                       session="member", depends_on=["member_ready"])
+    return {
+        "tasks-session-revocation": ([login("old_ready", "old"),
+                                       login("member_ready", "member", ["old_ready"]), revoke], {}),
+        "tasks-reload-created": ([ready, created, reload], {"title": TASK_TITLE}),
+        "tasks-cross-layer": ([ready, created], {"title": TASK_TITLE}),
+        "tasks-ownership": ([ready, created, login("other_ready", "other", ["created"], "No tasks shown.")],
+                            {"title": TASK_TITLE}),
+        "tasks-edit-delete": ([ready, created, edited], {"title": TASK_TITLE, "revised": EDIT_TITLE}),
+    }
+
+
+def task_verification(case):
+    if case == "tasks-session-revocation":
+        return {"checks": [
+            {"id": "new_session_accepted", "layer": "api", "path": "/api/tasks", "session": "member",
+             "expected": [], "depends_on": ["revoked"]},
+            {"id": "old_session_rejected", "layer": "api", "path": "/api/tasks", "session": "old",
+             "status": 401, "field": ["detail"], "expected": "Session expired or revoked", "depends_on": ["revoked"]},
+        ]}
+    profile = {"api_session": "member", "resources": TASK_RESOURCES}
+    if case in {"tasks-cross-layer", "tasks-edit-delete"}:
+        dependency, title = ("edited", EDIT_TITLE) if case == "tasks-edit-delete" else ("created", TASK_TITLE)
+        profile["database_url_env"] = "QA_VERIFIER_TASK_DB_URL"
+        checks = []
+        for column, value in (("title", title), ("completed", False)):
+            checks.extend([
+                {"id": f"api_{column}", "layer": "api", "path": "/api/tasks/{id}", "item": True,
+                 "field": [column], "expected": value, "depends_on": [dependency]},
+                {"id": f"db_{column}", "layer": "database", "table": "tasks", "key_column": "id",
+                 "column": column, "expected": value, "depends_on": [f"api_{column}"]},
+            ])
+        profile["checks"] = checks
+    return profile
+
+
+def drafts(matrix, urls, booking_profile, task_schema="public"):
     definitions = {**library(), **shopping(), **booking()}
+    if urls.get("tasks"):
+        definitions.update(task_cases())
     cases = {case["id"]: (target["id"], case) for target in matrix["targets"] for case in target["cases"]}
     for key, (steps, data) in definitions.items():
         target, case = cases[key]
         plan, fixed = zip(*steps, strict=True)
         names = list(dict.fromkeys(step.get("session", "default") for step in plan))
+        if not urls.get(target):
+            continue
         launch = {"name": "Reviewed functional QA", "approved": True, "plan": {
             "request": {"target": {"url": urls[target]}, "sessions": names,
                         "allow_submit": any("submit" in step["actions"] for step in plan),
@@ -106,6 +173,12 @@ def drafts(matrix, urls, booking_profile):
                                       "expected_outcomes": [step["expected"] for step in plan]}},
             "steps": list(plan),
         }}
+        if target == "tasks":
+            launch["credentials"] = {name: TASK_ACCOUNTS[name] for name in names}
+            launch["verification"] = task_verification(key)
+            for check in launch["verification"].get("checks", []):
+                if check["layer"] == "database":
+                    check["schema_name"] = task_schema
         if key == "library-session-isolation":
             launch["credentials"] = LIBRARY_ACCOUNT
         if key == "booking-cross-layer-cleanup":
@@ -120,14 +193,16 @@ def drafts(matrix, urls, booking_profile):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--matrix", type=Path, default=Path("docs/phase-e-matrix.json"))
-    parser.add_argument("--library-url", required=True)
-    parser.add_argument("--shopping-url", required=True)
-    parser.add_argument("--booking-url", required=True)
-    parser.add_argument("--booking-profile", required=True, type=Path)
+    for target in ("tasks", "library", "shopping", "booking"):
+        parser.add_argument(f"--{target}-url")
+    parser.add_argument("--booking-profile", type=Path)
+    parser.add_argument("--task-schema", default="public")
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    urls = {key: getattr(args, key + "_url") for key in ("library", "shopping", "booking")}
-    items = list(drafts(load(args.matrix), urls, load(args.booking_profile)))
+    urls = {key: getattr(args, key + "_url") for key in ("tasks", "library", "shopping", "booking")}
+    if not any(urls.values()) or bool(urls["booking"]) != bool(args.booking_profile):
+        parser.error("Supply at least one target URL and a public profile with the booking URL")
+    items = list(drafts(load(args.matrix), urls, load(args.booking_profile) if args.booking_profile else None, args.task_schema))
     args.output.mkdir(parents=True)
     for case, launch, script in items:
         write(args.output / (case + ".json"), {"launch": launch, "fixed_review_only": script})

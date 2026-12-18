@@ -29,7 +29,8 @@
         {
           "id": "tasks-edit-delete",
           "objective": "Edit an owned synthetic task, verify the edit, and delete it.",
-          "expected": "The new title is visible before deletion and the owned record is absent afterwards"
+          "expected": "The new title is visible before deletion and the owned record is absent afterwards",
+          "requires_removal": true
         }
       ]
     },

@@ -1,29 +1,12 @@
-﻿Phase E evaluation-readiness follow-up. Campaign launch remains blocked.
+Phase E bundled-task verification, public-site rehearsal and unified dashboard.
 Branch: main
 Upstream: origin/main
-Published base HEAD: c41a0088ab3bdcfdaeaa21c78744da8221698791
+Prior published base: fec860abebcdc29fcddcf06a6acb34c45b35f922
 
-Transfer both tracked edits and untracked project files.
- M = unstaged tracked edit, ?? = untracked.
- M chatprompt/START_HERE.md
- M chatprompt/evidence-summary.json
- M chatprompt/remaining-work.md
- M chatprompt/session-progress.md
- M chatprompt/setup-on-new-laptop.md
- M docs/phase-e-benchmark.md
- M docs/phase-e-evidence-pack.md
- M docs/phase-e-matrix.json
- M docs/phase-e-progress.md
- M qa_poc/evaluation_freeze.py
- M qa_poc/experiments.py
- M tests/test_evaluation_freeze.py
- M tests/test_experiments.py
- M tests/test_phase_e_targets.py
-?? docs/phase-e-case-review.md
-?? docs/phase-e-contributor-assignment.md
-?? docs/phase-e-launch-runbook.md
-?? docs/phase-e-resource-estimate.md
-?? scripts/phase_e_public_drafts.py
+Retrieve the project changes by updating from origin/main. Use git rev-parse HEAD to identify the checkout.
+The final campaign remains on hold pending independent contributor and evaluator inputs.
+The prior wheel predates these changes. Build and verify a new candidate before sealing a campaign.
 
 Ignored pilot and rehearsal artifacts stay local. See setup-on-new-laptop.md for transfer.
+The sanitized evidence summary includes the public rehearsal run IDs.
 Keep the independent implementation, private trial inputs and credentials out of the runner environment.

@@ -3,6 +3,7 @@ import asyncio
 from contextlib import asynccontextmanager
 import ctypes
 from ctypes import wintypes
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,19 +13,21 @@ import subprocess
 import sys
 import threading
 import time
+from typing import Literal
 from uuid import uuid4
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from .preflight import verify_deployment
 from .config import ModelBrowserSettings, Settings, model_api_key
-from .dashboard_workflows import BrowserLaunch
-from .workflow_contracts import WorkflowRequest
+from .dashboard_workflows import BrowserLaunch, SessionReferences
+from .deep_contracts import VerificationProfile
+from .workflow_contracts import ReviewedWorkflow, WorkflowRequest
 from .storage import EVIDENCE_DIRECTORIES
 
 ASSETS = Path(__file__).with_name("dashboard_assets")
@@ -56,6 +59,11 @@ def protect(data: bytes, decrypt=False) -> bytes:
 
 class Project(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    kind: Literal["task", "browser"] = "task"
+    browser_request: WorkflowRequest | None = None
+    browser_plan: ReviewedWorkflow | None = None
+    browser_credentials: dict[str, SessionReferences] = Field(default_factory=dict)
+    browser_verification: VerificationProfile | None = None
     name: str = Field(default="Task application", min_length=1, max_length=100)
     app_url: str = "http://127.0.0.1:8000"
     app_source: str = ".local/builds/clean"
@@ -93,6 +101,22 @@ class Project(BaseModel):
         except Exception:
             raise ValueError("Use an HTTP(S) URL without embedded credentials") from None
         return value.rstrip("/")
+
+
+    @model_validator(mode="after")
+    def match_browser_request(self):
+        if self.kind != "browser":
+            return self
+        if self.browser_request is None or str(httpx.URL(self.app_url)).rstrip("/") != str(self.browser_request.target.url).rstrip("/"):
+            raise ValueError("Set the reviewed browser request to the project target URL")
+        if self.browser_plan is not None and self.browser_plan.request != self.browser_request:
+            raise ValueError("The reviewed plan differs from the project inputs. Draft or import an updated plan.")
+        return self
+
+
+class StartProject(BaseModel):
+    approved: bool = False
+    review_token: str = ""
 
 
 def read_json(path, fallback=None):
@@ -155,7 +179,13 @@ class Dashboard:
             self.has_secret(key)) for key in SECRETS}
         if result["llm_provider"] == "groq" and self.cfg.groq_api_key.get_secret_value():
             result["secrets_configured"]["llm_api_key"] = True
+        if result.get("kind") == "browser":
+            result["review_token"] = self.review_token(project_id)
         return result
+
+    def review_token(self, project_id):
+        config = json.dumps(self.projects[project_id]["config"], sort_keys=True)
+        return hashlib.sha256(config.encode()).hexdigest()
 
     def has_secret(self, key):
         value = getattr(self.cfg, key, None)
@@ -169,7 +199,7 @@ class Dashboard:
         for key, value in project.secret_updates.items():
             if value:
                 previous[key] = value
-        updated = {**self.projects, project_id: {"config": project.model_dump(), "secrets": previous}}
+        updated = {**self.projects, project_id: {"config": project.model_dump(mode="json"), "secrets": previous}}
         temp = self.root / "projects.tmp"
         temp.write_bytes(protect(json.dumps(updated).encode()))
         temp.replace(self.projects_file)
@@ -207,6 +237,28 @@ class Dashboard:
         verify_deployment(cfg, project.source_version)
         return cfg
 
+    def browser_settings_for(self, project_id):
+        stored = self.projects[project_id]
+        project = Project(**stored["config"])
+        fields = {key: value for key, value in project.model_dump().items() if key in ModelBrowserSettings.model_fields}
+        key = stored["secrets"].get("llm_api_key")
+        if key:
+            fields["llm_api_key"] = key
+        cfg = ModelBrowserSettings(**{**_settings_payload(self.cfg), **fields})
+        if not model_api_key(cfg):
+            raise ValueError("Add a model API key in Model & credentials")
+        return project, cfg
+
+    def reviewed_launch(self, project, approved):
+        if not approved:
+            raise ValueError("Review and approve this browser plan before starting")
+        if project.browser_plan is None:
+            raise ValueError("Draft or import a browser plan in Project settings")
+        launch = BrowserLaunch(name=project.name, plan=project.browser_plan, approved=True,
+                               credentials=project.browser_credentials, verification=project.browser_verification)
+        launch.check_local_references()
+        return launch
+
     def running(self):
         if self.process is not None:
             return self.process.poll() is None
@@ -215,10 +267,18 @@ class Dashboard:
             return worker.get("status") == "RUNNING" and time.time() - worker.get("heartbeat", 0) < 10
         return False
 
-    def start(self, project_id):
+    def start(self, project_id, approved=False, review_token=""):
         with self.lock:
             if self.running():
                 raise ValueError("A run is already active. Stop it before starting another")
+            if self.projects[project_id]["config"].get("kind") == "browser":
+                if not approved or not secrets.compare_digest(self.review_token(project_id), review_token):
+                    raise ValueError("Review and approve the current saved browser project before starting")
+                project, cfg = self.browser_settings_for(project_id)
+                launch = self.reviewed_launch(project, approved)
+                return self.launch_worker(cfg, {"kind": "browser", "launch": launch.model_dump(mode="json")},
+                    {"project_id": project_id, "project_name": project.name,
+                     "app_url": str(launch.plan.request.target.url), "workflow": "reviewed_browser"})
             cfg = self.preflight(project_id)
             return self.launch_worker(
                 cfg, {"kind": "task", "mode": self.projects[project_id]["config"]["mode"]},
@@ -342,9 +402,8 @@ def create_app(cfg=None, root=None):
 
     @app.get("/")
     @app.get("/browser-workspace")
-    def index(request: Request):
-        page = "browser.html" if request.url.path == "/browser-workspace" else "index.html"
-        response = FileResponse(ASSETS / page)
+    def index():
+        response = FileResponse(ASSETS / "index.html")
         response.set_cookie("qa_dashboard", state.session, httponly=True, samesite="strict")
         return response
 
@@ -376,6 +435,14 @@ def create_app(cfg=None, root=None):
         if project_id not in state.projects:
             raise HTTPException(404, "Project not found")
         try:
+            if state.projects[project_id]["config"].get("kind") == "browser":
+                project, _ = state.browser_settings_for(project_id)
+                for refs in project.browser_credentials.values():
+                    if not all(os.getenv(name) for name in refs.model_dump().values()):
+                        raise ValueError("A configured test account reference is unavailable")
+                if project.browser_plan:
+                    state.reviewed_launch(project, approved=True)
+                return {"status": "READY", "message": "Project configuration and available credential references checked"}
             state.preflight(project_id)
             return {"status": "READY", "message": "Website, API, source version and database connections verified"}
         except Exception as exc:
@@ -383,14 +450,30 @@ def create_app(cfg=None, root=None):
             raise HTTPException(400, message) from None
 
     @app.post("/api/projects/{project_id}/start")
-    def start(project_id: str):
+    def start(project_id: str, options: StartProject | None = None):
         if project_id not in state.projects:
             raise HTTPException(404, "Project not found")
         try:
-            return state.start(project_id)
+            return state.start(project_id, approved=bool(options and options.approved),
+                               review_token=options.review_token if options else "")
         except Exception as exc:
             message = str(exc) if isinstance(exc, ValueError) else "Run could not start. Verify the project connections."
             raise HTTPException(409 if state.running() else 400, message) from None
+
+    @app.post("/api/projects/{project_id}/draft")
+    def draft_project(project_id: str):
+        from .browser_workflow import draft_workflow
+        if project_id not in state.projects:
+            raise HTTPException(404, "Project not found")
+        try:
+            project, cfg = state.browser_settings_for(project_id)
+            if project.kind != "browser" or project.browser_request is None:
+                raise ValueError("Save a generic website project before drafting")
+            return draft_workflow(cfg, project.browser_request)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        except Exception:
+            raise HTTPException(400, "Draft unavailable. Check the model credential and provider limits.") from None
 
     @app.post("/api/browser/draft")
     def draft_browser(request: WorkflowRequest):
@@ -453,9 +536,11 @@ def create_app(cfg=None, root=None):
     def frame(run_id: str):
         state.folder(run_id)
         path = state.root / run_id / "frame.jpg"
-        if not path.is_file():
-            raise HTTPException(404, "Waiting for browser")
-        return FileResponse(path, media_type="image/jpeg")
+        try:
+            image = path.read_bytes()
+        except OSError as exc:
+            raise HTTPException(404, "Waiting for browser") from exc
+        return Response(image, media_type="image/jpeg")
 
     @app.get("/api/runs/{run_id}/report")
     def report(run_id: str):

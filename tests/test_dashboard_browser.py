@@ -2,6 +2,7 @@ import json
 import os
 import time
 from pathlib import Path
+from threading import Event
 
 import pytest
 from fastapi.testclient import TestClient
@@ -34,21 +35,65 @@ def test_dashboard_browser_requires_approval_and_local_connection_references(tmp
 
 
 @pytest.mark.skipif(os.getenv("QA_INTEGRATION") != "1", reason="Requires real Chromium")
+@pytest.mark.skipif(os.name != "nt", reason="Saved projects use Windows DPAPI")
 def test_dashboard_browser_worker_completes_without_task_databases(tmp_path, monkeypatch):
     from test_phase_e_mock import model_server
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
-    with functional_site("library") as (url, counts, _), model_server() as provider:
+    choosing = Event()
+    release = Event()
+
+    def choose(payload):
+        if payload["observation"]["url"].endswith("/reservation"):
+            return {"action": "check"}
+        choosing.set()
+        assert release.wait(15), "Dashboard did not verify the active preview"
+        control = next(item for item in payload["observation"]["controls"] if item["label"] == "Reserve a book")
+        return {"action": "click", "ref": control["ref"]}
+
+    with functional_site("library") as (url, counts, _), model_server(choose) as provider:
         cfg = config(tmp_path).model_copy(update={"llm_provider": "openai", "llm_model": "fixture",
                                                  "llm_base_url": provider + "/v1"})
         with TestClient(create_app(cfg, tmp_path / "control")) as client:
-            client.get("/browser-workspace")
-            reviewed = plan(url, [step("title", "Community Library", [])])
-            draft = client.post("/api/browser/draft", json=reviewed.request.model_dump(mode="json"))
+            workspace = client.get("/browser-workspace")
+            assert 'id="browser-frame"' in workspace.text
+            assert 'id="live-pointer"' in workspace.text
+            reviewed = plan(url, [step("reservation", "Book reservation", ["click"],
+                                       gate={"field": "path", "value": "/reservation"})])
+            draft_request = reviewed.request.model_dump(mode="json")
+            saved = client.post("/api/projects", json={
+                "name": "Library preview", "kind": "browser", "app_url": url,
+                "browser_request": draft_request, "llm_provider": "openai",
+                "llm_model": "fixture", "llm_base_url": provider + "/v1",
+            })
+            assert saved.status_code == 200, saved.text
+            project_url = "/api/projects/" + saved.json()["id"]
+            draft = client.post(project_url + "/draft", json={})
             assert draft.status_code == 200
             assert draft.json()["steps"][0]["expected"] == "Community Library"
-            start = client.post("/api/browser/start", json={"plan": draft.json(), "approved": True})
+            assert client.post(project_url + "/start", json={"approved": True}).status_code == 400
+            body = {k: v for k, v in saved.json().items() if k not in {"id", "review_token", "secrets_configured"}}
+            body["browser_plan"] = reviewed.model_dump(mode="json")
+            updated = client.put(project_url, json=body)
+            assert updated.status_code == 200, updated.text
+            assert client.post(project_url + "/start", json={
+                "approved": True, "review_token": saved.json()["review_token"],
+            }).status_code == 400
+            start = client.post(project_url + "/start", json={
+                "approved": True, "review_token": updated.json()["review_token"],
+            })
             assert start.status_code == 200, start.text
             run = start.json()["run_id"]
+            try:
+                assert choosing.wait(40), client.get(f"/api/runs/{run}").json()
+                snapshot = client.get(f"/api/runs/{run}").json()
+                assert snapshot["status"] in {"STARTING", "RUNNING"}
+                assert snapshot["frame"]["session"] == "default"
+                frame = client.get(f"/api/runs/{run}/frame")
+                assert frame.status_code == 200
+                assert frame.headers["content-type"] == "image/jpeg"
+                assert frame.content.startswith(b"\xff\xd8") and frame.content.endswith(b"\xff\xd9")
+            finally:
+                release.set()
             for _ in range(200):
                 snapshot = client.get(f"/api/runs/{run}").json()
                 if snapshot["status"] in {"COMPLETED", "INTERRUPTED"}:
@@ -59,6 +104,10 @@ def test_dashboard_browser_worker_completes_without_task_databases(tmp_path, mon
             assert report.json()["report"]["assertions"][0]["outcome"] == "PASS"
             assert "fixture-model-key" not in report.text
             assert counts["/reserve"] == 0
+            assert client.get(f"/api/runs/{run}/frame").status_code == 200
+            pointer = snapshot["frame"]["pointer"]
+            assert pointer["sequence"] == 1
+            assert 0 < pointer["x"] < 1 and 0 < pointer["y"] < 1
 
 
 def test_snapshot_replace_recovers_from_temporary_windows_reader(tmp_path, monkeypatch):

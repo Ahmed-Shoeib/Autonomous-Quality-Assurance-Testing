@@ -9,6 +9,7 @@ This five-student final project implements evidence-backed functional QA on cont
 3. [Completion plan](completion-plan.md) preserves A–E scope and five-member ownership. [Remaining work](remaining-work.md) summarizes the carry-forward limits.
 4. [Phase E execution plan](phase-e-execution.md) defines E1–E7, evaluator separation, ownership and acceptance gates.
 5. [Case and reset review](../docs/phase-e-case-review.md), [contributor assignment](../docs/phase-e-contributor-assignment.md) and [launch runbook](../docs/phase-e-launch-runbook.md) identify available job drafts, blocked deployment inputs and the exact release procedure. Read [measured resource estimates](../docs/phase-e-resource-estimate.md) before scheduling provider time.
+6. [SauceDemo public-site rehearsal](../docs/phase-e-public-site.md) records live generalization evidence separately from the controlled benchmark. Keep the independent portal and seeded campaign gates in place.
 
 Links to ignored runs or local fixtures refer to optional artifacts on the original machine. The local copies and summaries are sufficient for orientation.
 
@@ -20,7 +21,7 @@ Links to ignored runs or local fixtures refer to optional artifacts on the origi
 | B | Complete. Generic contracts, browser-only startup and task adapter continuity. |
 | C | Complete. Live library interaction and Studio member/guest verification with reviewed browser plans. |
 | D | **Checkpoint-complete with limits.** Two configured API/DB data models, three fixture replay targets, matched source hints, conditional cleanup and a live dispatch workflow. The detailed reconciliation identifies deferred acceptance items. |
-| E | **In progress.** Dashboard acceptance, the two-target readiness pilot, the 25 public objectives and freeze tooling are recorded. Final measurement and second-laptop reproducibility remain open. See [Phase E progress](../docs/phase-e-progress.md) for current verification and open gates. |
+| E | **In progress.** The dashboard, readiness pilot and 20 clean generic first-party candidates are verified in development. The independent portal, deployed evaluator signoff, final measurement and second-laptop reproduction remain open. See [Phase E progress](../docs/phase-e-progress.md). |
 
 The live dispatch model selected browser actions. Cross-layer reads, verdicts, replay outcomes, source matching and cleanup were deterministic. Reviewed source hints identify likely locations; independent causation remains a separate question. Studio's server-session revocation remains unverified and its application-data outcome unresolved.
 

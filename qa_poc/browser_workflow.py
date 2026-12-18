@@ -15,6 +15,7 @@ from .config import ModelBrowserSettings, model_api_key
 from .contracts import Capability
 from .deep_verification import Support, extend_plan, read_connections
 from .evaluators import matches, observation_ready, save_evidence
+from .live_browser import BrowserPresenter
 from .replay import replay_browser
 from .rate_limits import invoke_with_backoff
 from .runner import BudgetExpired, run_workflow
@@ -132,6 +133,16 @@ def _event(browser, role, step, action_id, name, ok, reason, ref, call_id=None):
              "tool_call_id": call_id}
     browser.board.action_history.append(event)
     browser.store.append("tool_events.jsonl", event)
+    if browser.presenter is not None:
+        activity = browser.board.agent_status.setdefault(role, {})
+        activity.update(status="ACTIVE", actions=activity.get("actions", 0) + 1, last_tool=name)
+        for other, state in browser.board.agent_status.items():
+            if other != role:
+                state["status"] = "WAITING"
+        try:
+            browser.store.save()
+        except OSError:
+            pass
 
 
 def _matches(step, value):
@@ -254,7 +265,7 @@ def execute_workflow(browser, plan, chooser):
 
 
 def run_reviewed_workflow(cfg: ModelBrowserSettings, plan: ReviewedWorkflow, *, credentials=None, chooser=None,
-                          verification=None, run_id=None, selection_label=None):
+                          verification=None, run_id=None, selection_label=None, live_stream_dir=None):
     credentials = credentials or {}
     unknown = set(credentials) - set(plan.request.sessions)
     if unknown:
@@ -269,6 +280,8 @@ def run_reviewed_workflow(cfg: ModelBrowserSettings, plan: ReviewedWorkflow, *, 
     token, db_url = "", ""
     if verification:
         assertions = extend_plan(assertions, verification)
+        if not verification.browser_sessions() <= (set(credentials) & set(plan.request.sessions)):
+            raise ValueError("Each reviewed API browser session needs a configured test account")
         token, db_url = read_connections(verification)
         if verification.resources and not plan.request.allow_submit:
             raise ValueError("Resource tracking requires an approved submit workflow")
@@ -284,13 +297,15 @@ def run_reviewed_workflow(cfg: ModelBrowserSettings, plan: ReviewedWorkflow, *, 
     def make_browser():
         browser = FunctionalBrowser(cfg, plan.request.target, board, store, plan.request.sessions, credentials,
                                     retain_fixture_data=plan.request.retain_fixture_data)
+        if live_stream_dir is not None:
+            browser.presenter = BrowserPresenter(cfg, stream_dir=live_stream_dir)
         if verification is not None:
             browser.deep = Support(browser, verification, token, db_url)
         return browser
 
     def execute(browser):
         runtime_plan = plan
-        if browser.deep is not None and verification.resources:
+        if browser.deep is not None and verification.resources and not verification.resources.marker_in_header:
             inputs = {**plan.request.objective.test_data,
                       verification.resources.marker_alias: browser.deep.marker}
             objective = plan.request.objective.model_copy(update={"test_data": inputs})

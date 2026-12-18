@@ -34,6 +34,7 @@ class ApiCheck(CheckBase):
     layer: Literal["api"] = "api"
     path: str
     item: bool = False
+    session: Identifier | None = None
     status: int = Field(default=200, ge=100, le=599)
     field: ValuePath = Field(default_factory=list)
 
@@ -54,7 +55,8 @@ class DatabaseCheck(CheckBase):
 
 class ResourcePolicy(Contract):
     submit_path: str
-    marker_alias: Identifier
+    marker_alias: Identifier = "marker"
+    marker_in_header: bool = False
     lookup_path: str
     lookup_parameter: Identifier
     items: ValuePath = Field(default_factory=list)
@@ -96,11 +98,16 @@ class SourceProfile(Contract):
 class VerificationProfile(Contract):
     checks: list[Annotated[ApiCheck | DatabaseCheck, Field(discriminator="layer")]] = Field(default_factory=list, max_length=24)
     api_token_env: Identifier | None = None
+    api_session: Identifier | None = None
     database_url_env: Identifier | None = None
     openapi_path: str | None = None
     replay_failures: bool = False
     resources: ResourcePolicy | None = None
     source: SourceProfile | None = None
+
+    def browser_sessions(self):
+        return {name for name in (self.api_session, *(check.session for check in self.checks
+                if isinstance(check, ApiCheck))) if name}
 
     @field_validator("openapi_path")
     @classmethod
@@ -109,6 +116,10 @@ class VerificationProfile(Contract):
 
     @model_validator(mode="after")
     def validate_connections(self):
+        if self.api_token_env and self.browser_sessions():
+            raise ValueError("Choose either browser-session API access or a verifier bearer token")
+        if self.source and self.browser_sessions():
+            raise ValueError("Source verification requires a session-independent endpoint")
         if self.source and not self.replay_failures:
             raise ValueError("Source diagnosis requires failure replay")
         for check in self.checks:

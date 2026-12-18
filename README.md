@@ -171,7 +171,7 @@ Add `--verification` to a reviewed browser run to configure API and PostgreSQL c
 
 ## Dashboard browser workflow and evaluation pilot
 
-Open **Reviewed browser runs** from QA Studio to draft, review and launch a browser plan with optional verification. See [Phase E progress](docs/phase-e-progress.md) for the offline scorer, pilot results and remaining benchmark work.
+In QA Studio, choose **Project settings → Generic website** to save a target, objective, account references and optional verification. Draft or import a plan, save the project and review the plan before using **Start run** in the Run workspace. The shared **Live browser** panel shows the active Chromium session and a cursor that follows the agent's pointer actions. Editable fields are masked in the generic preview. See [Phase E progress](docs/phase-e-progress.md) for the pilot results and remaining benchmark work.
 
 ## Tests
 

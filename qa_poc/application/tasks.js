@@ -17,20 +17,25 @@ async function api(path, options = {}) {
 function showError(error) { $('message').textContent = error.message; }
 async function refresh() {
   document.body.dataset.ready = 'false';
+  $('task-state').textContent = '';
   try {
     tasks = await api('/tasks');
     $('login-panel').hidden = true; $('task-panel').hidden = false;
     $('task-list').replaceChildren();
-    for (const task of visibleTasks(tasks)) {
+    const shown = visibleTasks(tasks);
+    for (const task of shown) {
       const row = document.createElement('li');
       row.dataset.taskId = task.id;
       const title = document.createElement('input');
       title.value = task.title; title.dataset.testid = `title-${task.id}`;
-      title.setAttribute('aria-label', `Title for task ${task.id}`);
+      title.setAttribute('aria-label', `Title for ${task.title}`);
+      const summary = document.createElement('span');
+      summary.textContent = `${task.title} - ${task.completed ? 'complete' : 'incomplete'}`;
       const save = document.createElement('button');
-      save.textContent = 'Save'; save.dataset.testid = `save-${task.id}`;
+      save.textContent = 'Save'; save.setAttribute('aria-label', `Save ${task.title}`); save.dataset.testid = `save-${task.id}`;
       save.onclick = async () => {
-        try { await api(`/tasks/${task.id}`, {method: 'PATCH', body: JSON.stringify({title: title.value})}); await refresh(); }
+        $('task-state').textContent = '';
+        try { await api(`/tasks/${task.id}/edit`, {method: 'POST', body: JSON.stringify({title: title.value})}); await refresh(); }
         catch (e) { showError(e); }
       };
       const complete = document.createElement('button');
@@ -45,8 +50,9 @@ async function refresh() {
         try { await api(`/tasks/${task.id}`, {method: 'DELETE'}); await refresh(); }
         catch (e) { showError(e); }
       };
-      row.append(title, save, complete, remove); $('task-list').append(row);
+      row.append(summary, title, save, complete, remove); $('task-list').append(row);
     }
+    $('task-state').textContent = shown.length ? 'Task list loaded' : 'Task list loaded. No tasks shown.';
     document.body.dataset.ready = 'true';
   } catch (e) {
     $('login-panel').hidden = false; $('task-panel').hidden = true;
@@ -62,6 +68,7 @@ $('login-form').onsubmit = async event => {
 };
 $('task-form').onsubmit = async event => {
   event.preventDefault(); $('message').textContent = '';
+  $('task-state').textContent = '';
   try {
     const task = await api('/tasks', {method: 'POST', body: JSON.stringify({title: $('new-title').value})});
     $('new-title').value = ''; $('last-created').textContent = String(task.id);
@@ -72,3 +79,9 @@ $('logout').onclick = async () => {
   try { await api('/logout', {method: 'POST'}); await refresh(); } catch (e) { showError(e); }
 };
 refresh();
+$('revoke-others').onclick = async () => {
+  try {
+    await api('/sessions/revoke-others', {method: 'POST'});
+    $('message').textContent = 'Other sessions signed out';
+  } catch (e) { showError(e); }
+};

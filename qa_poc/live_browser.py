@@ -3,6 +3,8 @@ import base64
 import json
 import time
 
+from playwright.sync_api import Error
+
 OVERLAY = r"""(() => {
   const install = () => {
     if (document.getElementById('__qa_live_cursor')) return;
@@ -22,13 +24,33 @@ OVERLAY = r"""(() => {
 
 
 class BrowserPresenter:
-    def __init__(self, cfg):
-        self.stream_dir = getattr(cfg, "live_stream_dir", None)
+    def __init__(self, cfg, *, stream_dir=None):
+        self.stream_dir = stream_dir or getattr(cfg, "live_stream_dir", None)
         self.visible = not cfg.browser_headless or self.stream_dir is not None
-        self.typing_delay = cfg.browser_type_delay_ms
+        self.typing_delay = getattr(cfg, "browser_type_delay_ms", 0)
         self.session = None
         self.streaming_page = None
         self.last_frame = 0
+        self.pointer = None
+        self.pointer_page = None
+        self.pointer_sequence = 0
+
+    def move_pointer(self, page, element, timeout):
+        try:
+            element.scroll_into_view_if_needed(timeout=timeout)
+            box = element.bounding_box()
+            viewport = page.viewport_size
+            if not box or not viewport:
+                return
+            x = max(0, min(viewport["width"] - 1, box["x"] + box["width"] / 2))
+            y = max(0, min(viewport["height"] - 1, box["y"] + box["height"] / 2))
+            page.mouse.move(x, y, steps=20)
+        except Error:
+            return  # The actual Playwright action still validates the control.
+        self.pointer_sequence += 1
+        self.pointer = {"x": x / viewport["width"], "y": y / viewport["height"],
+                        "sequence": self.pointer_sequence}
+        self.pointer_page = page
 
     def stream(self, page):
         if not self.stream_dir or self.streaming_page is page:
@@ -62,11 +84,26 @@ class BrowserPresenter:
         session.send("Page.startScreencast", {"format": "jpeg", "quality": 70,
                      "maxWidth": 1440, "maxHeight": 900, "everyNthFrame": 2})
 
-    def _publish_frame(self, image, stamp):
+    def preview(self, page, name, remaining_seconds):
+        if remaining_seconds <= 0 or not self.stream_dir:
+            return
+        try:
+            # Sample at observation boundaries without injecting anything into the target.
+            fields = "input:not([type=button]):not([type=submit]), textarea, [contenteditable], [role=textbox]"
+            masks = [frame.locator(fields) for frame in page.frames]
+            image = page.screenshot(type="jpeg", quality=70, scale="css", mask=masks,
+                                    timeout=max(1, min(750, int(remaining_seconds * 1000))))
+            pointer = self.pointer if self.pointer_page is page else None
+            self._publish_frame(image, time.time(), session=name, pointer=pointer)
+        except (Error, OSError):
+            # A preview can be unavailable during a transition or while the dashboard reads it.
+            pass
+
+    def _publish_frame(self, image, stamp, **metadata):
         temp = self.stream_dir / "frame.tmp"
         temp.write_bytes(image)
         temp.replace(self.stream_dir / "frame.jpg")
-        (self.stream_dir / "frame.json").write_text(json.dumps({"captured_at": stamp}), encoding="utf-8")
+        (self.stream_dir / "frame.json").write_text(json.dumps({"captured_at": stamp, **metadata}), encoding="utf-8")
         self.last_frame = stamp
 
     def attach(self, context):

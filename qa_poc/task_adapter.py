@@ -149,8 +149,10 @@ class TaskAdapter:
         if response.request.method == "POST" and response.url.endswith("/api/tasks") and response.status == 201:
             record = response.json()
             self._discover(record, "ui_explorer")
-        elif response.request.method == "PATCH" and "/api/tasks/" in response.url and response.status == 200:
-            task_id = int(response.url.rsplit("/", 1)[1])
+        elif ("/api/tasks/" in response.url and response.status == 200
+              and (response.request.method == "PATCH"
+                   or response.request.method == "POST" and response.url.endswith("/edit"))):
+            task_id = response.json()["id"]
             record = self.board.records.get(task_id)
             if record and record["owner"] == identity:
                 requested = response.request.post_data_json
