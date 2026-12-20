@@ -1,4 +1,4 @@
-"""Render a client summary without including internal evidence or test data."""
+"""Render a QA summary and source snippets for findings with a code location."""
 from collections import Counter
 from html import escape
 import os
@@ -42,7 +42,42 @@ th { background: #eaf5ef; }
 tr { break-inside: avoid; }
 thead { display: table-header-group; }
 .summary td { font-size: 18pt; font-weight: 650; }
+.source-code h2 { margin-top: 14px; }
+.source-finding h3 { font-size: 11pt; margin: 8px 0 4px; break-after: avoid; }
+.source-finding p { margin: 4px 0; }
+.source-path { break-after: avoid; }
+.source-finding pre {
+    font-size: 9pt; white-space: pre-wrap; overflow-wrap: anywhere;
+    tab-size: 4; background: #f3f6f5; padding: 6px 8px; margin: 4px 0;
+}
 """
+
+
+def source_code_section(findings):
+    entries = []
+    for finding in findings:
+        diagnosis = finding.get("diagnosis") or {}
+        source = diagnosis.get("source") or {}
+        file = source.get("file")
+        lines = source.get("lines")
+        if not file or not lines:
+            continue
+        status = diagnosis.get("root_cause_status") or finding.get("root_cause_status")
+        label = "Verified" if status in ("VERIFIED", "CONFIRMED") else "Suspected"
+        snippet = "\n".join(f"{row['line']} | {row['text']}" for row in lines)
+        explanation = diagnosis.get("explanation")
+        uncertainty = diagnosis.get("uncertainty")
+        details = ""
+        if label == "Suspected":
+            detail_text = " ".join(text for text in (explanation, uncertainty) if text)
+            if detail_text:
+                details = f"<p>{escape(detail_text)}</p>"
+        entries.append(
+            f'<article class="source-finding"><h3>{escape(finding.get("rule_id", ""))} ({label})</h3>'
+            f'<p class="source-path"><code>{escape(file)}</code></p>'
+            f"<pre><code>{escape(snippet)}</code></pre>{details}</article>"
+        )
+    return '<section class="source-code"><h2>Source Code</h2>' + "".join(entries) + "</section>" if entries else ""
 
 
 def report_document(run_id, project_name, report):
@@ -66,8 +101,9 @@ def report_document(run_id, project_name, report):
         cleanup_rows += cells("Server session revocation", sessions.get("server_session_revocation", "Not reported"))
     if records:
         cleanup_rows += cells("Application data", records.get("outcome", "Not reported"))
+    bug_candidates = report.get("bug_candidates", [])
     findings = "".join(cells(finding.get("rule_id", ""), finding.get("behavioral_status", "Observed"),
-                             finding.get("root_cause_status", "Unconfirmed")) for finding in report.get("bug_candidates", []))
+                             finding.get("root_cause_status", "Unconfirmed")) for finding in bug_candidates)
     finding_section = (
         f"<h2>Findings</h2><table><thead><tr><th>Check</th><th>Behavior</th><th>Cause</th></tr></thead>"
         f"<tbody>{findings}</tbody></table>" if findings else ""
@@ -80,7 +116,7 @@ def report_document(run_id, project_name, report):
 <h2>Test results</h2>
 <table><thead><tr><th>Check</th><th>Layer</th><th>Outcome</th></tr></thead><tbody>{check_rows}</tbody></table>
 {finding_section}
-<h2>Cleanup</h2><table><tbody>{cleanup_rows}</tbody></table></html>"""
+<h2>Cleanup</h2><table><tbody>{cleanup_rows}</tbody></table>{source_code_section(bug_candidates)}</html>"""
 
 
 def main():
