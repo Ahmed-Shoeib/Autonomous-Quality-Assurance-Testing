@@ -4,6 +4,14 @@ This five-student final project implements evidence-backed functional QA on cont
 
 ## Read in order
 
+Start with the [QA Playground handoff](qa-playground-handoff.md) for the latest verified suite, run IDs, and access limits.
+
+The latest [specialist cooperation handoff](../docs/specialist-cooperation.md) covers reviewed checkpoints, shared evidence, the public reruns and the controlled full-stack result. It links the exact approved inputs.
+
+For the active generic execution investigation and verified public dashboard runs, start with [Generic public-site execution](../docs/public-dashboard-verification.md). The public seeded-defect search below is the prior handoff.
+
+[Public-site search progress](public-site-search-progress.md) preserves earlier Toolshop evidence and candidate research.
+
 1. [Approved agent upgrade plan](../docs/agent-upgrade-plan.md), [evaluation scope decision](evaluation-scope-decision.md), [Phase 0 contracts](upgrade-phase-0-progress.md), [Phase 1 readiness](upgrade-phase-1-progress.md), [Phase 2 independent API checks](upgrade-phase-2-progress.md), [Phase 3 authentication and database checks](upgrade-phase-3-progress.md), and [Phase 4 diagnosis and reporting](upgrade-phase-4-progress.md) describe the upgrades and verification.
 2. [Setup and transfer](setup-on-new-laptop.md) explains local setup. Use the Phase 0 progress and current Git status for the active baseline. [Workspace state](workspace-state.txt) records an earlier snapshot.
 3. [Session progress](session-progress.md) describes the evidence, with copies of the [Phase A](phase-a-progress.md), [Phase B](phase-b-progress.md), [Phase C](phase-c-progress.md) and [Phase D](phase-d-progress.md) records. The [sanitized evidence summary](evidence-summary.json) survives transfer without raw local artifacts.

@@ -1,5 +1,7 @@
 # Remaining work
 
+The [QA Playground handoff](qa-playground-handoff.md) records the verified public suite and the remaining access requirements. The final release benchmark is separate.
+
 **Phase E has started.** See [Phase E progress](../docs/phase-e-progress.md) for the dashboard and comparison pilot. Phase D is checkpoint-complete. Review its [D1–D6 acceptance reconciliation](phase-d-progress.md) and the [Phase E execution plan](phase-e-execution.md) before starting. The historical implementation plan is retained in [completion-plan.md](completion-plan.md).
 
 ## Carry-forward limits

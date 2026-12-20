@@ -1,5 +1,7 @@
 # Session progress through Phase D
 
+The [QA Playground handoff](qa-playground-handoff.md) records the latest public suite. The [earlier public-site search](public-site-search-progress.md) preserves Toolshop evidence and the original candidate research.
+
 ## Implementation and evidence
 
 | Phase | Implemented and verified |
