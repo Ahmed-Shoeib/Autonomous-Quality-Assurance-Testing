@@ -5,12 +5,12 @@ from urllib.parse import urljoin
 from playwright.sync_api import Error, TimeoutError
 
 from .browser_adapter import BrowserAdapter
-from .contracts import Capability, PageObservation
+from .contracts import Capability, IssueCategory, PageObservation
 from .runner import BudgetExpired
 from .workflow_contracts import origin
 
 
-OBSERVE = r"""() => {
+OBSERVE = r"""({readiness, table}) => {
   const visible = e => e.checkVisibility() && e.getClientRects().length > 0;
   const text = e => (e.innerText || e.textContent || '').trim().replace(/\s+/g, ' ');
   const labelText = e => {
@@ -25,11 +25,61 @@ OBSERVE = r"""() => {
       || (e.matches('button,a,[role]') ? text(e) : '') || e.getAttribute('placeholder')
       || (e.matches('input[type=submit],input[type=button]') ? e.value : '') || '';
   };
-  const elements = [...document.querySelectorAll('a[href],button,input,textarea,select,[role=button],[role=link],[role=checkbox],[role=switch]')]
-    .filter(e => visible(e) && !e.matches('input[type=hidden],input[type=file]')).slice(0, 60);
+  const eligible = [...document.querySelectorAll('a[href],button,input,textarea,select,[role=button],[role=link],[role=checkbox],[role=switch]')]
+    .filter(e => visible(e) && !e.matches('input[type=hidden],input[type=file]'));
+  const elements = eligible.slice(0,60);
   const statuses = [...document.querySelectorAll('[role=status]')]
     .filter(e => visible(e) && !e.closest('[aria-busy=true]'));
-  return { elements, statusText: statuses.map(text).filter(Boolean).join(' ').slice(0,1000), title: document.title, text: (document.body?.innerText || '').slice(0,4000),
+  const statusText = statuses.map(text).filter(Boolean).join(' ');
+  const bodyText = document.body?.innerText || '';
+  const tableData = () => {
+    const displayText = node => (node.innerText ?? '').trim().replace(/\s+/g,' ');
+    const labelOf = t => t.getAttribute('aria-label') || (t.caption ? displayText(t.caption) : label(t));
+    const candidates = [...document.querySelectorAll('table')].filter(t =>
+      visible(t) && (!table.name || labelOf(t) === table.name));
+    if (candidates.length !== 1) return {state:candidates.length ? 'ambiguous' : 'missing'};
+    const selected = candidates[0];
+    const name = labelOf(selected).slice(0,160);
+    const rows = [];
+    for (const row of selected.rows) {
+      if (visible(row)) rows.push(row);
+      if (rows.length === table.max_rows + 2) break;
+    }
+    const heading = rows[0];
+    if (!heading || !heading.cells.length || heading.cells.length > 32 ||
+        [...heading.cells].some(cell => cell.tagName !== 'TH' || cell.colSpan !== 1 || cell.rowSpan !== 1) ||
+        (selected.tHead && selected.tHead.rows.length !== 1)) {
+      return {state:'unsupported', name};
+    }
+    const headings = [...heading.cells].map(displayText);
+    const indexes = table.columns.map(column => headings.indexOf(column));
+    if (table.columns.some((column, i) => indexes[i] < 0 ||
+        headings.lastIndexOf(column) !== indexes[i] || !visible(heading.cells[indexes[i]]))) {
+      return {state:'unsupported', name};
+    }
+    const values = [];
+    for (const row of rows.slice(1, 1 + table.max_rows)) {
+      if (row.cells.length !== headings.length ||
+          [...row.cells].some(cell => cell.colSpan !== 1 || cell.rowSpan !== 1) ||
+          indexes.some(index => !visible(row.cells[index]))) return {state:'unsupported', name};
+      const projected = indexes.map(index => displayText(row.cells[index]));
+      if (projected.some(cell => cell.length > 160)) return {state:'truncated', name};
+      values.push(projected);
+    }
+    return {state:rows.length - 1 > table.max_rows ? 'truncated' : 'complete',
+      name, columns:table.columns, rows:values};
+  };
+  return { elements, statusText: statusText.slice(0,1000), title: document.title, text: bodyText.slice(0,4000),
+    extras: {
+      document_ready: readiness ? document.readyState !== 'loading' : null,
+      loading: readiness ? [...document.querySelectorAll('[aria-busy=true]')].some(visible) : null,
+      truncated_projections: readiness ? [
+        ...(eligible.length > 60 ? ['controls'] : []),
+        ...(statusText.length > 1000 ? ['status_text'] : []),
+        ...(bodyText.length > 4000 ? ['visible_text'] : [])
+      ] : [],
+      table: table ? tableData() : null
+    },
     controls: elements.map(e => {
       const tag = e.tagName.toLowerCase();
       const type = tag === 'button' && e.type === 'submit' && !e.form ? 'button' :
@@ -38,7 +88,7 @@ OBSERVE = r"""() => {
         || ({checkbox:'checkbox',radio:'radio',submit:'button',button:'button',number:'spinbutton'})[type] || 'textbox';
       return { role, label: label(e).slice(0,160), input_type: type,
         filled: role === "textbox" || role === "spinbutton" ? Boolean(e.value) : null,
-        disabled: e.matches(':disabled,[aria-disabled=true]'),
+        disabled: e.matches(':disabled') || Boolean(e.closest('[aria-disabled=true]')),
         checked: e.matches('input[type=checkbox],input[type=radio]') ? e.checked :
           e.hasAttribute('aria-checked') ? e.getAttribute('aria-checked') === 'true' : null,
         options: tag === 'select' ? [...e.options].slice(0,40).map(o => o.label) : [],
@@ -62,6 +112,7 @@ class FunctionalBrowser(BrowserAdapter):
         self.session_names = session_names
         self.credentials = credentials
         self.deep = None
+        self.startup_error = None
         self.presenter = None
         self.replay_actions = []
         self.retain_fixture_data = retain_fixture_data
@@ -82,9 +133,9 @@ class FunctionalBrowser(BrowserAdapter):
 
     def check_stop(self):
         if self.config.stop_file and self.config.stop_file.exists():
-            raise BudgetExpired("Stopped by user")
+            raise BudgetExpired("Stopped by user", category=IssueCategory.CANCELLATION, code="user_cancelled")
         if time.monotonic() >= self.deadline:
-            raise BudgetExpired("Run time budget exhausted")
+            raise BudgetExpired("Run time budget exhausted", code="time_budget_exhausted")
 
     def timeout(self, limit=4):
         self.check_stop()
@@ -107,6 +158,16 @@ class FunctionalBrowser(BrowserAdapter):
                 pass
 
     def setup(self):
+        if self.deep is not None:
+            self.deep.setup()
+        try:
+            self.setup_sessions()
+        except Error as exc:
+            if self.deep is None:
+                raise
+            self.startup_error = exc
+
+    def setup_sessions(self):
         self.open_browser()
         for name in self.session_names:
             context = self.browser.new_context(accept_downloads=False, service_workers="block",
@@ -116,8 +177,6 @@ class FunctionalBrowser(BrowserAdapter):
         self.board.capabilities.add(Capability.BROWSER)
         if any(self.credentials.values()):
             self.board.capabilities.add(Capability.AUTHENTICATION)
-        if self.deep is not None:
-            self.deep.setup()
 
     def route_request(self, route):
         request = route.request
@@ -184,7 +243,8 @@ class FunctionalBrowser(BrowserAdapter):
                    "Check that the project URL opens, then try the run again.")
         self.store.append("errors.jsonl", {"error_type": "TimeoutError", "stage": "initial navigation",
                                           "message": message})
-        raise BudgetExpired(message)
+        raise BudgetExpired(message, category=IssueCategory.CONFIGURATION_ENVIRONMENT,
+                            code="initial_navigation_timeout")
 
     def navigate(self, reload=False):
         if self.presenter is not None:
@@ -195,11 +255,15 @@ class FunctionalBrowser(BrowserAdapter):
         if response is not None:
             self.status[self.active] = response.status
 
-    def inspect(self):
+    def inspect(self, step=None, *, preview=True):
         self.check_stop()
-        if self.presenter is not None:
+        if preview and self.presenter is not None:
             self.presenter.preview(self.page, self.active, self.deadline - time.monotonic())
-        previous, self.snapshot = self.snapshot, self.page.evaluate_handle(OBSERVE)
+        table = step.table if step else None
+        previous, self.snapshot = self.snapshot, self.page.evaluate_handle(OBSERVE, {
+            "readiness": bool(step and (step.readiness or step.field == "visible_control")),
+            "table": table.model_dump() if table else None,
+        })
         if previous:
             previous.dispose()
         self.generation += 1
@@ -211,15 +275,34 @@ class FunctionalBrowser(BrowserAdapter):
         title = self.snapshot.get_property("title")
         visible_text = self.snapshot.get_property("text")
         status_text = self.snapshot.get_property("statusText")
+        extras = self.snapshot.get_property("extras")
         try:
             self.refs = {f"g{self.generation}-{i}": (i, item) for i, item in enumerate(controls)}
             return PageObservation(url=self.page.url, status=self.status.get(self.active, 0),
                                    title=title.json_value(), visible_text=visible_text.json_value(), status_text=status_text.json_value(),
-                                   controls=[{"ref": ref, **item} for ref, (_, item) in self.refs.items()])
+                                   controls=[{"ref": ref, **item} for ref, (_, item) in self.refs.items()],
+                                   **extras.json_value())
         finally:
             title.dispose()
             visible_text.dispose()
             status_text.dispose()
+            extras.dispose()
+
+    def readiness_sample(self, step, remaining_seconds):
+        """Read readiness in one page operation without refreshing action handles or the preview."""
+        timeout = self.timeout(min(remaining_seconds, .5))
+        table = step.table.model_dump() if step.table else None
+        handle = self.page.wait_for_function(
+            f"(args) => {{ const {{elements, ...sample}} = ({OBSERVE})(args); return sample; }}",
+            arg={"readiness": True, "table": table}, timeout=timeout)
+        try:
+            sample = handle.json_value()
+        finally:
+            handle.dispose()
+        return PageObservation(
+            url=self.page.url, status=self.status.get(self.active, 0), title=sample["title"],
+            visible_text=sample["text"], status_text=sample["statusText"],
+            controls=[{"ref": "", **control} for control in sample["controls"]], **sample["extras"])
 
     def perform(self, action, data, expected, field, match):
         name = action.action
@@ -353,9 +436,10 @@ class FunctionalBrowser(BrowserAdapter):
             except Exception as exc:
                 browser_outcome = result["outcome"] = "INCONCLUSIVE"
                 result["error_type"] = type(exc).__name__
+            audit = self.deep.server_session_audit_status() if self.deep is not None else None
             result["browser_sessions"] = {
                 "outcome": browser_outcome,
                 "contexts_opened": len(self.sessions),
-                "server_session_revocation": "NOT_VERIFIED" if self.credentials else "NOT_REQUESTED",
+                "server_session_revocation": audit or ("NOT_VERIFIED" if self.credentials else "NOT_REQUESTED"),
             }
         return result

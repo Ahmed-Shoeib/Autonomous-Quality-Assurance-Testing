@@ -33,11 +33,34 @@ def matches(expected, actual, comparator):
 
 
 def observation_ready(step, data):
+    if step.readiness is not None:
+        from .readiness import readiness_proven
+        return readiness_proven(step, data)
     if step.gate is None:
         return True
     gate = step.gate
     value = urlsplit(data["url"]).path if gate.field == "path" else data[gate.field]
     return bool(value.strip()) if gate.match == "nonempty" else matches(gate.value, value, gate.match)
+
+
+def browser_value(step, data):
+    if step.field == "visible_control":
+        if not isinstance(data.get("controls"), list):
+            raise EvidenceUnavailable("A control observation is required")
+        if any(control["label"] == step.expected for control in data["controls"]):
+            return step.expected
+        if "controls" in data.get("truncated_projections", []):
+            raise EvidenceUnavailable("Control observations were truncated")
+        return ""
+    if step.field != "table_rows":
+        return data[step.field]
+    table = data.get("table")
+    if not table or table["state"] != "complete" or table["columns"] != step.table.columns:
+        raise EvidenceUnavailable("A complete, unambiguous table projection is required")
+    rows = table["rows"]
+    if len(rows) > step.table.max_rows or any(len(row) != len(step.table.columns) for row in rows):
+        raise EvidenceUnavailable("Table evidence does not match the reviewed projection")
+    return rows
 
 
 def save_evidence(board, store, category, action_id, payload):

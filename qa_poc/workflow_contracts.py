@@ -1,10 +1,11 @@
 """Reviewed browser workflows and the bounded action interface."""
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from pydantic import Field, model_validator
 
-from .contracts import AssertionSpec, Capability, Contract, TargetProfile, TestObjective, TestPlan
+from .contracts import (AssertionSpec, Capability, Contract, RequirementMapping, TargetProfile,
+                        TestObjective, TestPlan, validate_coverage)
 
 ActionName = Literal["navigate", "click", "fill", "select", "toggle", "submit", "reload", "wait", "check"]
 
@@ -47,17 +48,97 @@ class ObservationGate(Contract):
         return self
 
 
+SemanticName = Annotated[str, Field(min_length=1, max_length=160, pattern=r"\S")]
+
+
+class NamedControl(Contract):
+    name: SemanticName
+    role: SemanticName | None = None
+
+
+class LoadingComplete(Contract):
+    kind: Literal["loading_complete"]
+
+
+class ControlEnabled(NamedControl):
+    kind: Literal["control_enabled"]
+
+
+class StableResult(Contract):
+    kind: Literal["stable_result"]
+    field: Literal["status_text", "visible_text", "table_rows"]
+    quiet_ms: int = Field(default=300, ge=100, le=2000, strict=True)
+    allow_empty: bool = False
+
+
+class ReadinessPolicy(Contract):
+    conditions: list[Annotated[LoadingComplete | ControlEnabled | StableResult, Field(discriminator="kind")]] = Field(
+        min_length=1, max_length=6)
+    timeout_ms: int = Field(default=4000, ge=250, le=5000, strict=True)
+    after_action: Literal["navigate", "reload", "click", "fill", "select", "toggle", "submit"] | None = None
+    after_control: NamedControl | None = None
+
+    @model_validator(mode="after")
+    def check_window(self):
+        if self.after_control and self.after_action not in {"click", "fill", "select", "toggle", "submit"}:
+            raise ValueError("A readiness trigger control requires an element action")
+        if any(isinstance(item, StableResult) and item.quiet_ms >= self.timeout_ms for item in self.conditions):
+            raise ValueError("The quiet interval must be shorter than the readiness timeout")
+        return self
+
+
+class TableProjection(Contract):
+    name: SemanticName | None = None
+    columns: list[SemanticName] = Field(min_length=1, max_length=8)
+    max_rows: int = Field(default=20, ge=1, le=30, strict=True)
+
+    @model_validator(mode="after")
+    def unique_columns(self):
+        if len(set(self.columns)) != len(self.columns):
+            raise ValueError("Table column names must be unique")
+        return self
+
+
 class WorkflowStep(Contract):
     id: str = Field(min_length=1, max_length=60, pattern=r"^[a-zA-Z0-9_-]+$")
     goal: str = Field(min_length=1, max_length=400)
-    expected: str = Field(min_length=1, max_length=400)
-    field: Literal["title", "visible_text", "url"] = "visible_text"
+    expected: Annotated[str, Field(min_length=1, max_length=400)] | list[list[str]]
+    field: Literal["title", "visible_text", "url", "status_text", "table_rows", "visible_control"] = "visible_text"
     match: Literal["contains", "equals"] = "contains"
     session: str = "default"
     needs_login: bool = False
     depends_on: tuple[str, ...] = ()
     actions: list[ActionName] = Field(min_length=1, max_length=9)
     gate: ObservationGate | None = None
+    readiness: ReadinessPolicy | None = Field(default=None, exclude_if=lambda value: value is None)
+    table: TableProjection | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode="after")
+    def check_observation(self):
+        if self.readiness:
+            if self.gate or "wait" in self.actions:
+                raise ValueError("Structured readiness replaces the legacy gate and wait action for this step")
+            if self.readiness.after_action and self.readiness.after_action not in self.actions:
+                raise ValueError("The readiness trigger must be an approved action")
+            if self.readiness.after_action is None and set(self.actions) != {"check"}:
+                raise ValueError("Readiness on step entry requires a check-only step or an approved action trigger")
+        if self.field == "table_rows":
+            if not self.table or self.match != "equals" or not isinstance(self.expected, list):
+                raise ValueError("A table assertion needs a reviewed projection and exact expected rows")
+            if len(self.expected) > self.table.max_rows or any(
+                len(row) != len(self.table.columns) or any(len(cell) > 160 for cell in row) for row in self.expected
+            ):
+                raise ValueError("Expected rows exceed the reviewed table projection")
+        elif not isinstance(self.expected, str):
+            raise ValueError("A text assertion needs a string")
+        if self.field == "visible_control" and self.match != "equals":
+            raise ValueError("Visible control checks require the exact accessible label")
+        if self.field == "visible_control" and ("wait" in self.actions or len(self.expected) > 160):
+            raise ValueError("Visible control checks use bounded labels and reviewed readiness instead of wait")
+        if self.readiness and not self.table and any(isinstance(item, StableResult) and item.field == "table_rows"
+                                                   for item in self.readiness.conditions):
+            raise ValueError("Stable table readiness requires a table projection")
+        return self
 
 
 class WorkflowDraft(Contract):
@@ -67,10 +148,12 @@ class WorkflowDraft(Contract):
 class ReviewedWorkflow(Contract):
     request: WorkflowRequest
     steps: list[WorkflowStep] = Field(min_length=1, max_length=12)
+    requirements: list[RequirementMapping] | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def validate_steps(self):
         self.assertion_plan()
+        validate_coverage(self.requirements, self.request.objective.expected_outcomes)
         for step in self.steps:
             if step.session not in self.request.sessions:
                 raise ValueError(f"Unknown session for {step.id}")

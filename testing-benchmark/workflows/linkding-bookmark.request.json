@@ -1,0 +1,19 @@
+{
+  "target": {
+    "url": "http://127.0.0.1:8916/",
+    "adapter": "browser"
+  },
+  "objective": {
+    "description": "Sign in locally with the username and password aliases. Verify the expected text on the signed-in landing page. Open the qa-fixture tag filter and verify the seeded bookmark is still listed.",
+    "expected_outcomes": [
+      "QA Bookmark Fixture",
+      "QA Bookmark Fixture"
+    ],
+    "test_data": {}
+  },
+  "sessions": [
+    "tester"
+  ],
+  "allow_submit": true,
+  "retain_fixture_data": false
+}

@@ -3,7 +3,8 @@ from enum import Enum
 from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
-from .contracts import AssertionSpec, Capability, EvidenceRecord, TargetProfile, TestPlan
+from .contracts import (AssertionSpec, Capability, EvidenceRecord, ExecutionStatus, IssueCategory, Role,
+                        RunIssue, TargetProfile, TestPlan)
 
 
 def now() -> str:
@@ -15,9 +16,6 @@ class Outcome(str, Enum):
     FAIL = "FAIL"
     BLOCKED = "BLOCKED"
     INCONCLUSIVE = "INCONCLUSIVE"
-
-
-Role = Literal["ui_explorer", "api_explorer", "auth_db_explorer", "diagnosis"]
 
 
 class Decision(BaseModel):
@@ -87,6 +85,14 @@ class Blackboard(BaseModel):
     cleanup_records: list[int] = Field(default_factory=list)
     budgets: dict[str, int] = Field(default_factory=lambda: {"actions": 0, "model_tokens": 0})
     stop_reason: str = ""
+    execution_status: ExecutionStatus = ExecutionStatus.RUNNING
+    issues: list[RunIssue] = Field(default_factory=list)
+    stopping_issue: RunIssue | None = None
+
+    def add_issue(self, issue: RunIssue, *, terminal=False):
+        self.issues.append(issue)
+        if terminal:
+            self.stopping_issue = issue
 
     def register_plan(self, plan: TestPlan):
         if self.assertion_specs:
@@ -118,6 +124,8 @@ class Blackboard(BaseModel):
             self.assertions[rule_id] = check
         if not passed and rule_id not in self.failures:
             self.failures.append(rule_id)
+            self.add_issue(RunIssue(category=IssueCategory.APPLICATION_MISMATCH, stage="assertion",
+                                   code="assertion_mismatch", check_id=rule_id, evidence_refs=evidence_refs))
         if rule_id not in self.coverage:
             self.coverage.append(rule_id)
         self.pending_checks = [item for item in self.pending_checks if item != rule_id]

@@ -1,0 +1,31 @@
+{
+  "checks": [
+    {
+      "id": "api_value",
+      "layer": "api",
+      "path": "/api/v1/repos/qa-owner/qa-benchmark",
+      "field": [
+        "description"
+      ],
+      "status": 200,
+      "expected": "QA repository baseline",
+      "depends_on": [
+        "web_value"
+      ]
+    },
+    {
+      "id": "db_value",
+      "layer": "database",
+      "table": "repository",
+      "key_column": "name",
+      "key": "qa-benchmark",
+      "column": "description",
+      "expected": "QA repository baseline",
+      "depends_on": [
+        "api_value"
+      ]
+    }
+  ],
+  "replay_failures": true,
+  "database_url_env": "QA_BENCH_GITEA_DATABASE_URL"
+}

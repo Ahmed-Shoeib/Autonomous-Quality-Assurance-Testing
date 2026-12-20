@@ -2,6 +2,14 @@
 import re
 import time
 
+from .contracts import IssueCategory, RunIssue
+
+
+def record_provider_stop(tools, code, terminal=True):
+    board = getattr(tools, "board", None)
+    if board is not None:
+        board.add_issue(RunIssue(category=IssueCategory.PROVIDER, stage="provider", code=code), terminal=terminal)
+
 
 def retry_delay(exc, attempt):
     response = getattr(exc, "response", None)
@@ -15,7 +23,7 @@ def retry_delay(exc, attempt):
     return float(match.group(1)) + 0.25 if match else min(5 * (2 ** attempt), 30)
 
 
-def invoke_with_backoff(model, messages, cfg, tools, role):
+def invoke_with_backoff(model, messages, cfg, tools, role, *, terminal_provider_failure=True):
     retries = getattr(cfg, "llm_rate_limit_retries", 3)
     max_wait = getattr(cfg, "llm_max_retry_wait_seconds", 60)
     for attempt in range(retries + 1):
@@ -36,6 +44,7 @@ def invoke_with_backoff(model, messages, cfg, tools, role):
                     tools.store.append("provider_events.jsonl", {
                         "agent": role, "event": "request_rejected", "status": status,
                     })
+                record_provider_stop(tools, "provider_request_failed", terminal_provider_failure)
                 raise
             deadline = getattr(tools, "deadline", time.monotonic() + cfg.max_seconds)
             event = "tool_generation_rejected" if tool_rejected else "rate_limit_wait"
@@ -51,6 +60,7 @@ def invoke_with_backoff(model, messages, cfg, tools, role):
                     "agent": role, "event": event, "status": status, "retry_exhausted": True,
                     "blocked_by": blocked_by, "wait_seconds": delay,
                 })
+                record_provider_stop(tools, event, terminal_provider_failure)
                 raise
             tools.store.append("provider_events.jsonl", {"agent": role, "event": event,
                 "status": status, "retry": attempt + 1, "wait_seconds": delay})

@@ -14,11 +14,13 @@ class DeliverySettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="QA_REPORT_", env_file=".env", extra="ignore",
                                       hide_input_in_errors=True)
     channel: str = "telegram"
+    include_source: bool = True
 
 
 def deliver_report(control, folder, browsers_path):
     status_path = control / "report_delivery.json"
-    enabled = DeliverySettings().channel == "telegram"
+    delivery = DeliverySettings()
+    enabled = delivery.channel == "telegram"
     channel = "telegram" if enabled else "off"
     try:
         with status_path.open("x", encoding="utf-8") as stream:
@@ -34,7 +36,8 @@ def deliver_report(control, folder, browsers_path):
             try:
                 report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
                 metadata = json.loads((control / "control.json").read_text(encoding="utf-8"))
-                pdf = ensure_pdf(folder, browsers_path, report, metadata.get("project_name") or "QA Studio")
+                pdf = ensure_pdf(folder, browsers_path, report, metadata.get("project_name") or "QA Studio",
+                                 include_source=delivery.include_source)
                 stage = channel
                 telegram.send_pdf(settings, pdf.read_bytes(), f"qa-report-{folder.name}.pdf")
                 result.update(status="ACCEPTED")

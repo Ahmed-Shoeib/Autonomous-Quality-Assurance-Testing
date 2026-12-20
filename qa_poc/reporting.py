@@ -1,4 +1,38 @@
+from .contracts import CoverageOutcome, IssueCategory, RequirementCoverage, RequirementResult, RunIssue
 from .schemas import Check, Outcome
+
+
+def available_evidence(board, folder):
+    root = folder.resolve()
+    return {record.artifact for record in board.evidence if
+            (root / record.artifact).resolve().is_relative_to(root) and (root / record.artifact).is_file()}
+
+
+def summarize_coverage(board, known_evidence):
+    if board.plan is None or board.plan.requirements is None:
+        return RequirementCoverage(status="unmapped"), CoverageOutcome.UNMAPPED
+    priority = (CoverageOutcome.FAIL, CoverageOutcome.BLOCKED, CoverageOutcome.INCONCLUSIVE,
+                CoverageOutcome.UNTESTED, CoverageOutcome.PASS)
+    results = []
+    for mapping in board.plan.requirements:
+        if mapping.unsupported_reason is not None:
+            outcome = CoverageOutcome.UNTESTED
+        else:
+            checks = [board.assertions[check_id] for check_id in mapping.check_ids]
+            outcomes = {
+                CoverageOutcome(check.outcome.value)
+                if check.outcome in (Outcome.BLOCKED, Outcome.INCONCLUSIVE)
+                or (check.evidence_refs and all(ref in known_evidence for ref in check.evidence_refs))
+                else CoverageOutcome.INCONCLUSIVE
+                for check in checks
+            }
+            outcome = next(status for status in priority if status in outcomes)
+        results.append(RequirementResult(
+            id=mapping.id, outcome_index=mapping.outcome_index,
+            expected=board.plan.objective.expected_outcomes[mapping.outcome_index],
+            check_ids=mapping.check_ids, reason=mapping.unsupported_reason, outcome=outcome))
+    objective = next(status for status in priority if any(row.outcome == status for row in results))
+    return RequirementCoverage(status="mapped", requirements=results), objective
 
 
 def report(board, store, cleanup):
@@ -10,10 +44,36 @@ def report(board, store, cleanup):
                 outcome=Outcome.BLOCKED if "setup" in board.stop_reason.lower() or unmet else Outcome.INCONCLUSIVE,
                 expected=spec.expected, actual={"reason": board.stop_reason or "Not exercised",
                     **({"dependencies": unmet} if unmet else {})})
+    known_evidence = available_evidence(board, store.folder)
+    coverage, objective_outcome = summarize_coverage(board, known_evidence)
+    issues = list(board.issues)
+    unavailable = {check.rule_id for check in board.assertions.values() if check.outcome in (Outcome.PASS, Outcome.FAIL)
+                   and (not check.evidence_refs or any(ref not in known_evidence for ref in check.evidence_refs))}
+    for rule in board.target_rules:
+        if rule in unavailable:
+            issues.append(RunIssue(category=IssueCategory.INSUFFICIENT_EVIDENCE, stage="report",
+                                   code="assertion_evidence_unavailable", check_id=rule))
+    first_failure = next((issue for issue in issues if issue.category != IssueCategory.CANCELLATION), None)
     bugs = []
     for rule in board.failures:
         diagnosis = board.diagnoses.get(rule, {})
         related_refs = list(board.assertions[rule].evidence_refs)
+        attempts = diagnosis.get("replay", [])
+        reproduction = "NOT_ATTEMPTED"
+        if attempts:
+            reproduction = attempts[-1].get("outcome") or "NOT_REPRODUCED"
+            if any(attempt.get("reproduced") or attempt.get("outcome") == "REPRODUCED" for attempt in attempts):
+                reproduction = "REPRODUCED"
+        diagnosis_evidence = any(ref in known_evidence for ref in diagnosis.get("evidence_refs", []))
+        source_hint = diagnosis_evidence and diagnosis.get("root_cause_status") == "LIKELY"
+        if rule in unavailable:
+            level = "UNVERIFIED_ASSERTION"
+        elif source_hint:
+            level = "LIKELY_SOURCE_LOCATION"
+        elif diagnosis_evidence and reproduction == "REPRODUCED":
+            level = "REPRODUCED_BEHAVIOR"
+        else:
+            level = "OBSERVED_MISMATCH"
         for event in board.action_history:
             args = event["proposal"]["arguments"]
             if (args.get("rule_id") == rule or args.get("task_id") in board.cleanup_records
@@ -25,6 +85,7 @@ def report(board, store, cleanup):
             "assertion": board.assertions[rule].model_dump(mode="json"),
             "behavioral_status": diagnosis.get("behavioral_status", "OBSERVED"),
             "root_cause_status": diagnosis.get("root_cause_status", "UNCONFIRMED"),
+            "evidence_level": level, "reproduction_outcome": reproduction, "independent_cause": "NOT_ESTABLISHED",
             "diagnosis": diagnosis, "evidence_refs": list(dict.fromkeys(related_refs)), "cleanup": cleanup})
     data = {"run_id": board.run_id, "execution_mode": board.mode, "target_rules": board.target_rules,
         "llm_execution": "ATTEMPTED_SEE_TRACE" if board.mode in {"llm", "browser_llm"} else "NOT_REQUESTED",
@@ -33,6 +94,11 @@ def report(board, store, cleanup):
         "capabilities": sorted(capability.value for capability in board.capabilities),
         "evidence": [record.model_dump(mode="json") for record in board.evidence],
         "stop_reason": board.stop_reason, "app_version": board.app_version,
+        "execution_status": board.execution_status.value, "objective_outcome": objective_outcome.value,
+        "requirement_coverage": coverage.model_dump(mode="json"),
+        "issues": [issue.model_dump(mode="json") for issue in issues],
+        "first_failure": first_failure.model_dump(mode="json") if first_failure else None,
+        "stopping_issue": board.stopping_issue.model_dump(mode="json") if board.stopping_issue else None,
         "source_commit": board.source_commit, "source_verified": board.source_verified,
         "assertions": [c.model_dump(mode="json") for c in board.assertions.values()],
         "bug_candidates": bugs, "budgets_used": board.budgets, "cleanup": cleanup,

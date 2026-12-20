@@ -1,6 +1,10 @@
 # Academic evidence pack
 
+> Use the [approved evaluation scope](../chatprompt/evaluation-scope-decision.md) when preparing the final submission. Keep earlier counts and observations labeled as historical.
+
 Draft for team review. The repository contains the candidate implementation and development evidence. Numerical release claims depend on a sealed independent evaluation and a second-laptop reproduction.
+
+The [revised release record](../chatprompt/evaluation-release-progress.md) contains the hosted diagnosis trace and the Task Lab logout evidence. The [version-two runbook](evaluation-release-v2.md) defines the 360 controlled, 45 public and 48 additional single-operator slots. Synthetic packaging tests verify the mechanism. They supply no campaign detection or completion measurements.
 
 ## Problem and scope
 

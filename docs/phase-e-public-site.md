@@ -1,5 +1,7 @@
 # Phase E public-site generalization
 
+> This report records the SauceDemo rehearsal. The [approved evaluation scope](../chatprompt/evaluation-scope-decision.md) defines a separate 45-slot Practice Test Automation cohort. The historical SauceDemo attempts retain their original results and do not fill those slots.
+
 ## Target selection
 
 SauceDemo is the Sauce Labs desktop sample application. Its Selenium examples publish a demo login and expect the inventory page after successful sign-in. The demo storefront also exposes product details, an add/remove cart and a session-local reset. This permits authentication and reversible state changes without placing an order or using personal data. A read-only Chromium visit returned HTTP 200 and exposed username, password and login controls. [Sauce Labs sample app](https://github.com/saucelabs/sample-app-web) · [Official login demonstration](https://docs.saucelabs.com/web-apps/automated-testing/selenium/sample-scripts/) · [Published cart practice cases](https://github.com/pragatikul/sauce-labs)

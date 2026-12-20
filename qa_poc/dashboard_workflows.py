@@ -6,7 +6,7 @@ from dotenv import dotenv_values
 from pydantic import Field, model_validator
 
 from .deep_contracts import VerificationProfile
-from .deep_verification import extend_plan, read_connections
+from .deep_verification import compile_reviewed_plan, read_connections
 from .workflow_contracts import Contract, ReviewedWorkflow
 
 LocalReference = Annotated[str, Field(pattern=r"^QA_(BROWSER|VERIFIER|STAGING)_[A-Z0-9_]+$")]
@@ -48,8 +48,8 @@ class BrowserLaunch(Contract):
         if any(step.needs_login and step.session not in self.credentials for step in self.plan.steps):
             raise ValueError("Each authentication step needs a configured test account")
         profile = self.verification
+        compile_reviewed_plan(self.plan, profile)
         if profile is not None:
-            extend_plan(self.plan.assertion_plan(), profile)
             if not profile.browser_sessions() <= self.credentials.keys():
                 raise ValueError("Each reviewed API browser session needs a configured test account")
             for name in (profile.api_token_env, profile.database_url_env):

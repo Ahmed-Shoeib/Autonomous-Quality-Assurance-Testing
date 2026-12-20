@@ -1,5 +1,7 @@
 # Phase E final evaluation runbook
 
+> Historical launch procedure for the original 450-slot seal. Do not use it to launch the revised campaign. See the [approved scope and prerequisites](../chatprompt/evaluation-scope-decision.md). The replacement seal and launch procedure are future integration work.
+
 **Current gate: hold launch.** Final jobs, reviewed private truth, independent portal and deployed isolation evidence are outstanding. This runbook is executable once the evaluator signs off those inputs. Existing pilot and regression outputs are history and stay in their original paths.
 
 ## 1. Prepare a new release namespace

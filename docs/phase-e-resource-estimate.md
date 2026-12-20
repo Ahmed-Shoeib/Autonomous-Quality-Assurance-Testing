@@ -1,5 +1,7 @@
 # Phase E resource estimate
 
+> The 450-slot estimates below describe the earlier campaign. Recalculate from the [approved schedules](../chatprompt/evaluation-scope-decision.md) and a measured pilot before reserving final provider time.
+
 These are planning estimates from saved development attempts. No final slots were launched. Runtime figures assume serial execution so paired trials can share a deployment safely.
 
 ## Measured inputs

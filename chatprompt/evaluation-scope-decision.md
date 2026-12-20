@@ -1,0 +1,18 @@
+# Evaluation scope decision
+
+**Accepted by the project owner. Recorded 2026-12-20.** Replace the previously required independent student portal with a separate public practice-site cohort. Use the four existing controlled targets for seeded evaluation. This changes the original Phase E gate. No final campaign has been launched.
+
+| Cohort | Frozen scheduling rule | Interpretation |
+| --- | --- | --- |
+| Controlled | Task Lab, library, shopping and synthetic booking. Five objectives each × clean/seeded × fixed/random/live × three repetitions = **360 slots**. There are 60 clean live and 60 seeded live slots. | Replaces the 450-slot and 75-clean-live gates. Task Lab and booking remain full-stack. Keep 85% overall and 75% per-target clean completion, 80% seeded recall and 90% precision. |
+| Public practice | Practice Test Automation. Exactly five documented cases: successful login, invalid username, invalid password, Java filter, and numeric enrollment sort. Fixed, seeded-random and live × three repetitions = **45 planned slots**, 15 per mode. Use a fresh browser context for each slot, run serially with bounded attempts, and verify suitability before sealing. An approved slot blocked by site/provider availability remains in the public ledger. | Separate generalization scorecard. No injected defects, evaluator-owned deployment, API/DB evidence, or seeded-recall claims. No substitution after measurement starts. SauceDemo remains a historical rehearsal. |
+| Generic specialist comparison | Eight case IDs, each with clean/seeded and three repetitions in each live layout = **96 arm observations**. Reuse **48 predeclared live specialist slots already in the 360-slot campaign**. Add **48 matched single-operator runs** with distinct run IDs and equivalent fixture resets, reviewed tools and ceilings. | Reused specialist rows appear once in the campaign. The comparison references those IDs and never adds them again to campaign totals. The single-operator runs stay in their own ledger. |
+| Bundled architecture reference | Keep the separate 27-slot three-build reference and its existing matched single-operator comparison. | Separate from both generic cohorts. |
+
+The generic/public schedule has **453 distinct execution slots** before the legacy reference and development reruns: 360 controlled + 45 public + 48 additional single-operator trials. Public trials and single-operator trials never fill controlled specialist slots.
+
+Predeclare the generic comparison subset using actual matrix IDs: `tasks-reload-created`, `tasks-cross-layer`, `library-required-name`, `library-session-isolation`, `shopping-filtered`, `shopping-reload`, `booking-delayed-availability`, and `booking-cross-layer-cleanup`. Pair by case, condition and repetition. The evaluator records the comparison link before either arm runs. Use the same tools, evidence, scheduler, and budgets in both arms. Vary role-specific versus shared model context only.
+
+The original seal still enforces the historical independent holdout and 450 slots. The [version-two release policy](../docs/evaluation-release-v2.md) now implements revised scheduling, staging and separate cohort seals. The [release readiness record](evaluation-release-progress.md) distinguishes synthetic package validation from live evaluator access and deployment checks. Neither campaign has been measured to completion.
+
+Public source: [Practice login](https://practicetestautomation.com/practice-test-login/) and [Test Table](https://practicetestautomation.com/practice-test-table/). The practice site's documented expected behavior sets public functional assertions. It supplies no private defect truth.

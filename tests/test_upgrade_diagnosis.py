@@ -1,0 +1,156 @@
+import json
+import os
+from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import urlsplit
+
+import pytest
+from fastapi.testclient import TestClient
+from playwright.sync_api import sync_playwright
+
+from qa_poc import browser_workflow
+from qa_poc.dashboard import create_app
+from qa_poc.config import ModelBrowserSettings, model_api_key
+from qa_poc.deep_contracts import VerificationProfile
+from qa_poc.deep_verification import DiagnosisChoice
+from qa_poc.report_pdf import report_document
+from qa_poc.workflow_contracts import BrowserAction
+from test_phase_c import config, plan, step
+from test_upgrade_api import api, site
+
+integration = pytest.mark.skipif(os.getenv("QA_INTEGRATION") != "1", reason="Requires local Chromium")
+
+
+@pytest.mark.skipif(os.getenv("QA_LIVE_DIAGNOSIS") != "1", reason="Explicit live provider smoke only")
+def test_hosted_diagnosis_prioritizes_a_real_replay(tmp_path):
+    cfg = ModelBrowserSettings(runs_dir=tmp_path, max_seconds=75, max_actions=12, max_model_tokens=5000,
+                               llm_rate_limit_retries=0, llm_max_retry_wait_seconds=5)
+    assert cfg.llm_provider == "groq" and model_api_key(cfg), "Configure the local Groq settings"
+    assert not cfg.llm_base_url or urlsplit(cfg.llm_base_url).hostname == "api.groq.com"
+    with site() as (url, counts, _):
+        workflow = plan(url, [step("ui", "Fixture", [], field="title", readiness={
+            "timeout_ms": 1500, "conditions": [{"kind": "loading_complete"}]})])
+        profile = VerificationProfile(checks=[api("public_status", "/public", status=201),
+                                             api("catalog_status", "/catalog", status=202)],
+                                      replay_failures=True, prioritize_replay=True)
+        report, folder = browser_workflow.run_reviewed_workflow(cfg, workflow, verification=profile)
+    trace = [json.loads(line) for line in (folder / "specialist_decisions.jsonl").read_text().splitlines()]
+    decision = next(row for row in trace if row["action_id"] == "prioritize_replay")
+    assert decision["source"] == "model" and decision["provider_call_id"]
+    assert decision["selected_operation"] in {"public_status", "catalog_status"}
+    replayed = [row for row in trace if row["action_id"].startswith("replay_")]
+    assert replayed[0]["check_id"] == decision["selected_operation"]
+    assert counts["/public"] == counts["/catalog"] == 2
+    assert report["execution_status"] == "FINISHED"
+    assert report["budgets_used"]["model_tokens"] > 0
+
+
+@integration
+@pytest.mark.parametrize("requested,expected,candidate_count", [
+    ("api_second", "api_second", 2), ("outside", "ui", 2), (None, "ui", 1),
+])
+def test_prioritize_only_eligible_replays(tmp_path, monkeypatch, requested, expected, candidate_count):
+    requests = []
+    monkeypatch.setattr(browser_workflow, "model_api_key", lambda _: "fixture-provider")
+
+    def factory(_, schema):
+        def invoke(messages, **_):
+            if schema is DiagnosisChoice:
+                requests.append(json.loads(messages[-1].content))
+                parsed = DiagnosisChoice(check_id=requested)
+                call = "diagnosis-fixture"
+            else:
+                parsed = BrowserAction(action="check", ref="")
+                call = "browser-fixture"
+            return {"parsed": parsed, "raw": SimpleNamespace(tool_calls=[{"id": call}], usage_metadata={})}
+        return SimpleNamespace(invoke=invoke)
+
+    monkeypatch.setattr(browser_workflow, "structured_model", factory)
+    with site() as (url, counts, _):
+        workflow = plan(url, [step("ui", "Different title", [], field="title")])
+        checks = [api("api_second", "/public", status=201)] if candidate_count > 1 else []
+        profile = VerificationProfile(checks=checks, replay_failures=True, prioritize_replay=True)
+        report, folder = browser_workflow.run_reviewed_workflow(config(tmp_path), workflow, verification=profile)
+    trace = [json.loads(line) for line in (folder / "specialist_decisions.jsonl").read_text().splitlines()]
+    order = [row for row in trace if row["action_id"] in {"prioritize_replay", "order_replay"}]
+    assert order[-1]["selected_operation"] == expected
+    assert order[-1]["source"] == ("model" if requested == expected else "deterministic")
+    assert len(requests) == (1 if candidate_count > 1 else 0)
+    if requests:
+        assert {row["check_id"] for row in requests[0]["options"]} == {"ui", "api_second"}
+        assert order[0]["provider_call_id"] == "diagnosis-fixture"
+        assert counts["/public"] == 2
+    assert {finding["evidence_level"] for finding in report["bug_candidates"]} == {"REPRODUCED_BEHAVIOR"}
+    assert {finding["independent_cause"] for finding in report["bug_candidates"]} == {"NOT_ESTABLISHED"}
+    replayed = [row for row in trace if row["action_id"].startswith("replay_")]
+    assert replayed[0]["check_id"] == expected
+
+
+@pytest.fixture
+def sample_report():
+    mismatch = {"category": "application_mismatch", "stage": "assertion", "code": "assertion_mismatch",
+                "check_id": "ui", "evidence_refs": ["browser_evidence/screen.json"]}
+    provider = {"category": "provider", "stage": "provider", "code": "rate_limit_wait"}
+    return {
+        "run_id": "run_123456abcdef", "execution_status": "BLOCKED", "objective_outcome": "FAIL",
+        "stop_reason": "Fixture private provider error", "first_failure": mismatch, "stopping_issue": provider,
+        "issues": [mismatch, provider],
+        "requirement_coverage": {"status": "mapped", "requirements": [
+            {"id": "member", "expected": "Private expected text", "outcome": "FAIL", "check_ids": ["ui"]},
+            {"id": "external", "expected": "Private external criterion", "outcome": "UNTESTED",
+             "check_ids": [], "reason": "No approved connection"}]},
+        "assertions": [{"rule_id": "ui", "workflow_id": "browser", "expected": "Expected", "outcome": "FAIL",
+                        "actual": "Private observation", "evidence_refs": ["browser_evidence/screen.json"]}],
+        "bug_candidates": [{"rule_id": "ui", "evidence_level": "OBSERVED_MISMATCH",
+                            "independent_cause": "NOT_ESTABLISHED", "diagnosis": {
+                                "replay": [{"attempt": 1, "outcome": "INCONCLUSIVE", "steps": [],
+                                            "reason": "Replay unavailable"}]}}],
+        "cleanup": {"outcome": "PASS"},
+    }
+
+
+def test_client_document_uses_safe_fields(sample_report):
+    document = report_document(sample_report["run_id"], "QA Studio", sample_report)
+    for text in ("Requirement coverage", "Objective outcome", "First failure category", "Model provider",
+                 "Observed mismatch", "Independent cause", "Untested"):
+        assert text in document
+    for text in ("Private", "browser_evidence/screen.json", "rate_limit_wait", "No approved connection"):
+        assert text not in document
+
+
+@integration
+def test_dashboard_report_renders_coverage_and_actionable_evidence(tmp_path, sample_report, monkeypatch):
+    cfg = config(tmp_path / "runs")
+    run_id = sample_report["run_id"]
+    folder = cfg.runs_dir / run_id
+    evidence = folder / "browser_evidence/screen.json"
+    evidence.parent.mkdir(parents=True)
+    evidence.write_text('{"title":"Fixture"}', encoding="utf-8")
+    (folder / "report.json").write_text(json.dumps(sample_report), encoding="utf-8")
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(Path(cfg.browsers_path).resolve()))
+    with TestClient(create_app(cfg, tmp_path / "control")) as client, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel="chromium", headless=True)
+        try:
+            page = browser.new_page()
+
+            def local_dashboard(route):
+                url = urlsplit(route.request.url)
+                response = client.get(url.path, params=url.query)
+                route.fulfill(status=response.status_code, body=response.content,
+                              content_type=response.headers.get("content-type", "text/plain"))
+
+            page.route("http://127.0.0.1:8000/**", local_dashboard)
+            page.goto("http://127.0.0.1:8000")
+            page.evaluate("(run) => showReport(run)", run_id)
+            dialog = page.locator("#report-dialog")
+            assert dialog.is_visible()
+            details = dialog.inner_text()
+            for text in ("First failure", "Final stopping reason", "Requirement coverage", "INCONCLUSIVE"):
+                assert text in details
+            assert dialog.get_by_text("UNTESTED", exact=True).is_visible()
+            assert dialog.get_by_role("link", name="browser_evidence/screen.json").count() >= 2
+            assert client.get(f"/api/runs/{run_id}/artifacts/browser_evidence/screen.json").status_code == 200
+            pdf = client.get(f"/api/runs/{run_id}/report.pdf")
+            assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF-")
+        finally:
+            browser.close()

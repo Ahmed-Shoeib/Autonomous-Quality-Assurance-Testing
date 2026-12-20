@@ -4,6 +4,7 @@ import time
 from uuid import uuid4
 from pathlib import Path
 from sqlalchemy import Column, MetaData, String, Table, Text, create_engine
+from .contracts import SpecialistDecisionTrace
 from .schemas import Blackboard, now
 
 
@@ -45,6 +46,9 @@ class FileStore:
     def append(self, name, data):
         with (self.folder / name).open("a", encoding="utf-8") as stream:
             stream.write(json.dumps(redact({"timestamp": now(), **data}, self.secret_values), default=str) + "\n")
+
+    def record_decision(self, decision: SpecialistDecisionTrace):
+        self.append("specialist_decisions.jsonl", decision.model_dump(mode="json"))
 
     def save(self):
         path = self.folder / "shared_state.json"

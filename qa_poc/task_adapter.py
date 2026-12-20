@@ -13,13 +13,12 @@ from sqlalchemy import create_engine, text
 from .builds import digest
 from .preflight import verify_deployment
 from .live_browser import BrowserPresenter
-from .contracts import AssertionSpec, Capability, EvidenceRecord, TargetProfile, TestObjective, TestPlan
+from .contracts import AssertionSpec, Capability, EvidenceRecord, IssueCategory, Role, TargetProfile, TestObjective, TestPlan
 from .runner import BudgetExpired
 from .schemas import Decision, Message, ToolResult, now
 from .task_rules import RULES
 
 Identity = Literal["user_a", "user_b"]
-Role = Literal["ui_explorer", "api_explorer", "auth_db_explorer", "diagnosis"]
 
 PERMISSIONS = {
     "ui_explorer": ["observe_page", "select_test_identity", "fill_field", "click_element", "reload_page", "take_screenshot", "verify_ui_isolation"],
@@ -180,7 +179,8 @@ class TaskAdapter:
 
     def check_stop(self):
         if getattr(self.cfg, "stop_file", None) and self.cfg.stop_file.exists():
-            raise BudgetExpired("Stopped by user; cleanup performed")
+            raise BudgetExpired("Stopped by user; cleanup performed",
+                                category=IssueCategory.CANCELLATION, code="user_cancelled")
 
     def remaining(self):
         return max(0.1, min(10, self.deadline - time.monotonic()))

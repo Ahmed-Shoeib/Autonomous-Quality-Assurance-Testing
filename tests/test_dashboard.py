@@ -81,6 +81,33 @@ def test_reports_serve_real_evidence_and_reject_traversal(tmp_path):
         assert client.get("/api/runs/invalid/report").status_code == 404
 
 
+def test_pdf_appends_source_code_only_for_matched_findings():
+    from qa_poc.report_pdf import report_document
+
+    unmatched = {"rule_id": "no_source", "diagnosis": {"source": None}}
+    report = {"bug_candidates": [unmatched]}
+    baseline = report_document("run", "QA", report)
+    assert "Source Code" not in baseline
+    report["bug_candidates"].extend([
+        {"rule_id": "suspected", "diagnosis": {
+            "root_cause_status": "LIKELY",
+            "explanation": "The replay points to this comparison.",
+            "source": {"file": "src/check.py", "lines": [{"line": 10, "text": "    if total < minimum:"}]},
+        }},
+        {"rule_id": "verified", "diagnosis": {
+            "root_cause_status": "VERIFIED",
+            "source": {"file": "src/app.py", "lines": [{"line": 20, "text": "    raise ValueError()"}]},
+        }},
+    ])
+    assert "src/check.py" not in report_document("run", "QA", report)
+    original, source_section = report_document("run", "QA", report, include_source=True).split("<h2>Source Code</h2>")
+    assert "no_source" in original and "no_source" not in source_section
+    assert "suspected (Suspected)" in source_section and "verified (Verified)" in source_section
+    assert "src/check.py" in source_section and "10 |     if total &lt; minimum:" in source_section
+    assert "The replay points to this comparison." in source_section
+    assert "src/app.py" in source_section and "20 |     raise ValueError()" in source_section
+
+
 @pytest.mark.skipif(os.getenv("QA_INTEGRATION") != "1", reason="Requires Chromium PDF printing")
 def test_client_report_pdf_is_downloadable_only_from_local_session(tmp_path):
     from qa_poc.report_pdf import report_document
@@ -91,13 +118,16 @@ def test_client_report_pdf_is_downloadable_only_from_local_session(tmp_path):
     report = {"target": {"url": "https://internal.example"}, "assertions": [
         {"rule_id": "api_status", "workflow_id": "api", "outcome": "PASS", "actual": "private raw value"},
         {"rule_id": "browser_title", "workflow_id": "browser", "outcome": "FAIL"},
-    ], "cleanup": {"outcome": "PASS"}}
+    ], "cleanup": {"outcome": "PASS"}, "bug_candidates": [{"rule_id": "browser_title", "diagnosis": {
+        "source": {"file": "src/fixture.py", "lines": [{"line": 6, "text": "title = 'Fixture'"}]},
+    }}]}
     document = report_document(folder.name, "<QA>", report)
     assert "&lt;QA&gt;" in document and "api_status" in document
     assert "private raw value" not in document and "internal.example" not in document
     endpoint = f"/api/runs/{folder.name}/report.pdf"
     with TestClient(create_app(cfg, tmp_path / "control")) as client:
         assert client.get(endpoint).status_code == 401
+        assert client.get(endpoint + "?include_source=true").status_code == 401
         client.get("/")
         assert client.get(endpoint).status_code == 404
         (folder / "report.json").write_text(json.dumps(report))
@@ -106,6 +136,10 @@ def test_client_report_pdf_is_downloadable_only_from_local_session(tmp_path):
         assert response.headers["content-type"] == "application/pdf"
         assert response.headers["content-disposition"] == f'attachment; filename="qa-report-{folder.name}.pdf"'
         assert response.content.startswith(b"%PDF-")
+        source_pdf = client.get(endpoint + "?include_source=true")
+        assert source_pdf.status_code == 200
+        assert source_pdf.content.startswith(b"%PDF-") and source_pdf.content != response.content
+        assert (folder / "report-with-source.pdf").is_file()
 
 
 def test_version_mismatch_blocks_run_before_network_or_database(tmp_path):
