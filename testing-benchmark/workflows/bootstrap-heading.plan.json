@@ -1,0 +1,52 @@
+{
+  "request": {
+    "target": {
+      "url": "http://127.0.0.1:8920/",
+      "adapter": "browser"
+    },
+    "objective": {
+      "description": "Open the Bootstrap Starter page and verify its title. Verify Hello, world! in the loaded page.",
+      "expected_outcomes": [
+        "Bootstrap demo",
+        "Hello, world!"
+      ],
+      "test_data": {}
+    },
+    "sessions": [
+      "default"
+    ],
+    "allow_submit": false,
+    "retain_fixture_data": false
+  },
+  "steps": [
+    {
+      "session": "default",
+      "id": "title",
+      "goal": "Open the Bootstrap Starter page and verify its title.",
+      "expected": "Bootstrap demo",
+      "field": "title",
+      "needs_login": false,
+      "actions": [
+        "navigate",
+        "wait",
+        "check"
+      ],
+      "depends_on": []
+    },
+    {
+      "session": "default",
+      "id": "heading",
+      "goal": "Verify Hello, world! in the loaded page.",
+      "expected": "Hello, world!",
+      "field": "visible_text",
+      "needs_login": false,
+      "actions": [
+        "wait",
+        "check"
+      ],
+      "depends_on": [
+        "title"
+      ]
+    }
+  ]
+}

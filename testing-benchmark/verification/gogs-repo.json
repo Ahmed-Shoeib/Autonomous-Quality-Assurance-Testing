@@ -1,0 +1,31 @@
+{
+  "checks": [
+    {
+      "id": "api_value",
+      "layer": "api",
+      "path": "/api/v1/repos/qa-owner/qa-notes",
+      "field": [
+        "description"
+      ],
+      "status": 200,
+      "expected": "QA operations notes",
+      "depends_on": [
+        "web_value"
+      ]
+    },
+    {
+      "id": "db_value",
+      "layer": "database",
+      "table": "repository",
+      "key_column": "name",
+      "key": "qa-notes",
+      "column": "description",
+      "expected": "QA operations notes",
+      "depends_on": [
+        "api_value"
+      ]
+    }
+  ],
+  "replay_failures": true,
+  "database_url_env": "QA_BENCH_GOGS_DATABASE_URL"
+}

@@ -1,0 +1,19 @@
+{
+  "target": {
+    "url": "http://127.0.0.1:8919/demo.html",
+    "adapter": "browser"
+  },
+  "objective": {
+    "description": "Open the reveal.js demo and verify the opening tagline. Use the next slide control to reach Hello There. Verify the fragment #/1 in the browser URL.",
+    "expected_outcomes": [
+      "The HTML Presentation Framework",
+      "#/1"
+    ],
+    "test_data": {}
+  },
+  "sessions": [
+    "default"
+  ],
+  "allow_submit": false,
+  "retain_fixture_data": false
+}

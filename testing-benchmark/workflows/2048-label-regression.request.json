@@ -1,0 +1,18 @@
+{
+  "target": {
+    "url": "http://127.0.0.1:8921/",
+    "adapter": "browser"
+  },
+  "objective": {
+    "description": "Open the game and verify the New Game control is visible.",
+    "expected_outcomes": [
+      "New Game"
+    ],
+    "test_data": {}
+  },
+  "sessions": [
+    "default"
+  ],
+  "allow_submit": false,
+  "retain_fixture_data": false
+}

@@ -1,0 +1,13 @@
+case_id,priority,expected_verdict,actual_verdict,environment_status,agent_or_component,evidence_path,duration_seconds,model_calls,estimated_cost,rerun_count,improvement
+bundled-control,P0,PASS,,,,,,,,,
+gitea-repo,P1,PASS,,,,,,,,,
+gogs-repo,P1,PASS,,,,,,,,,
+bookstack-book,P2,PASS,,,,,,,,,
+freshrss-category,P2,PASS,,,,,,,,,
+wikijs-page,P2,PASS,,,,,,,,,
+linkding-bookmark,P2,PASS,,,,,,,,,
+todomvc-shell,P3,PASS,,,,,,,,,
+2048-smoke,P3,PASS,,,,,,,,,
+2048-label-regression,P3,FAIL,,,,,,,,,
+reveal-next,P3,PASS,,,,,,,,,
+bootstrap-heading,P3,PASS,,,,,,,,,

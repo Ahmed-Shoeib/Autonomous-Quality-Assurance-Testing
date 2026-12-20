@@ -81,6 +81,33 @@ def test_reports_serve_real_evidence_and_reject_traversal(tmp_path):
         assert client.get("/api/runs/invalid/report").status_code == 404
 
 
+def test_pdf_appends_source_code_only_for_matched_findings():
+    from qa_poc.report_pdf import report_document
+
+    unmatched = {"rule_id": "no_source", "diagnosis": {"source": None}}
+    report = {"bug_candidates": [unmatched]}
+    baseline = report_document("run", "QA", report)
+    assert "Source Code" not in baseline
+    report["bug_candidates"].extend([
+        {"rule_id": "suspected", "diagnosis": {
+            "root_cause_status": "LIKELY",
+            "explanation": "The replay points to this comparison.",
+            "source": {"file": "src/check.py", "lines": [{"line": 10, "text": "    if total < minimum:"}]},
+        }},
+        {"rule_id": "verified", "diagnosis": {
+            "root_cause_status": "VERIFIED",
+            "source": {"file": "src/app.py", "lines": [{"line": 20, "text": "    raise ValueError()"}]},
+        }},
+    ])
+    assert "src/check.py" not in report_document("run", "QA", report)
+    original, source_section = report_document("run", "QA", report, include_source=True).split("<h2>Source Code</h2>")
+    assert "no_source" in original and "no_source" not in source_section
+    assert "suspected (Suspected)" in source_section and "verified (Verified)" in source_section
+    assert "src/check.py" in source_section and "10 |     if total &lt; minimum:" in source_section
+    assert "The replay points to this comparison." in source_section
+    assert "src/app.py" in source_section and "20 |     raise ValueError()" in source_section
+
+
 @pytest.mark.skipif(os.getenv("QA_INTEGRATION") != "1", reason="Requires Chromium PDF printing")
 def test_client_report_pdf_is_downloadable_only_from_local_session(tmp_path):
     from qa_poc.report_pdf import report_document

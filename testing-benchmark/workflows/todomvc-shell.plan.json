@@ -1,0 +1,53 @@
+{
+  "request": {
+    "target": {
+      "url": "http://127.0.0.1:8917/",
+      "adapter": "browser"
+    },
+    "objective": {
+      "description": "Open the JavaScript ES5 TodoMVC app and verify its document title. Verify the visible todos heading after reloading.",
+      "expected_outcomes": [
+        "TodoMVC: JavaScript Es5",
+        "todos"
+      ],
+      "test_data": {}
+    },
+    "sessions": [
+      "default"
+    ],
+    "allow_submit": false,
+    "retain_fixture_data": false
+  },
+  "steps": [
+    {
+      "session": "default",
+      "id": "shell",
+      "goal": "Open the JavaScript ES5 TodoMVC app and verify its document title.",
+      "expected": "TodoMVC: JavaScript Es5",
+      "field": "title",
+      "needs_login": false,
+      "actions": [
+        "navigate",
+        "wait",
+        "check"
+      ],
+      "depends_on": []
+    },
+    {
+      "session": "default",
+      "id": "heading",
+      "goal": "Verify the visible todos heading after reloading.",
+      "expected": "todos",
+      "field": "visible_text",
+      "needs_login": false,
+      "actions": [
+        "reload",
+        "wait",
+        "check"
+      ],
+      "depends_on": [
+        "shell"
+      ]
+    }
+  ]
+}
