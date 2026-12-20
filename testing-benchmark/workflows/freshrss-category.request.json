@@ -1,0 +1,19 @@
+{
+  "target": {
+    "url": "http://127.0.0.1:8914/i/",
+    "adapter": "browser"
+  },
+  "objective": {
+    "description": "Sign in locally with the username and password aliases. Verify the expected text on the signed-in landing page. Open QA Feed Category from the feed list and verify its heading or sidebar label after reloading.",
+    "expected_outcomes": [
+      "QA Feed Category",
+      "QA Feed Category"
+    ],
+    "test_data": {}
+  },
+  "sessions": [
+    "tester"
+  ],
+  "allow_submit": true,
+  "retain_fixture_data": false
+}

@@ -1,0 +1,41 @@
+{
+  "request": {
+    "target": {
+      "url": "http://127.0.0.1:8918/",
+      "adapter": "browser"
+    },
+    "objective": {
+      "description": "Open the game and verify the New Game control is visible.",
+      "expected_outcomes": [
+        "New Game"
+      ],
+      "test_data": {}
+    },
+    "sessions": [
+      "default"
+    ],
+    "allow_submit": false,
+    "retain_fixture_data": false
+  },
+  "steps": [
+    {
+      "session": "default",
+      "id": "game_heading",
+      "goal": "Open the game and verify the New Game control is visible.",
+      "expected": "New Game",
+      "field": "visible_text",
+      "needs_login": false,
+      "actions": [
+        "navigate",
+        "wait",
+        "check"
+      ],
+      "depends_on": [],
+      "gate": {
+        "field": "title",
+        "match": "equals",
+        "value": "2048"
+      }
+    }
+  ]
+}

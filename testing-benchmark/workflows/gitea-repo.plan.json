@@ -1,0 +1,36 @@
+{
+  "request": {
+    "target": {
+      "url": "http://127.0.0.1:8911/qa-owner/qa-benchmark",
+      "adapter": "browser"
+    },
+    "objective": {
+      "description": "Open the seeded public repository. Verify its description in the repository page.",
+      "expected_outcomes": [
+        "QA repository baseline"
+      ],
+      "test_data": {}
+    },
+    "sessions": [
+      "default"
+    ],
+    "allow_submit": false,
+    "retain_fixture_data": false
+  },
+  "steps": [
+    {
+      "session": "default",
+      "id": "web_value",
+      "goal": "Open the seeded public repository. Verify its description in the repository page.",
+      "expected": "QA repository baseline",
+      "field": "visible_text",
+      "needs_login": false,
+      "actions": [
+        "navigate",
+        "wait",
+        "check"
+      ],
+      "depends_on": []
+    }
+  ]
+}

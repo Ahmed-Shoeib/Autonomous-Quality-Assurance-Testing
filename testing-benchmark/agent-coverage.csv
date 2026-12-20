@@ -1,0 +1,13 @@
+case_id,ui_explorer,auth_db_explorer,api_explorer,diagnosis,source
+bundled-control,Autonomous specialist,Autonomous specialist,Autonomous specialist,Autonomous specialist,Bundled implementation
+gitea-repo,Model-selected browser actions,None + configured PostgreSQL check,Configured GET check,Configured observation and replay,None
+gogs-repo,Model-selected browser actions,Configured PostgreSQL check,Configured GET check,Configured observation and replay,None
+bookstack-book,Model-selected browser actions,Model-selected login,None,Configured observation,None
+freshrss-category,Model-selected browser actions,Model-selected login,None,Configured observation,None
+wikijs-page,Model-selected browser actions,Model-selected login,None,Configured observation,None
+linkding-bookmark,Model-selected browser actions,Model-selected login,None,Configured observation,None
+todomvc-shell,Model-selected browser actions,None,None,Configured observation,None
+2048-smoke,Model-selected browser actions,None,None,Configured observation and replay,None
+2048-label-regression,Model-selected browser actions,None,None,Configured observation and replay,None
+reveal-next,Model-selected browser actions,None,None,Configured observation,None
+bootstrap-heading,Model-selected browser actions,None,None,Configured observation,None

@@ -1,0 +1,56 @@
+{
+  "request": {
+    "target": {
+      "url": "http://127.0.0.1:8913/login",
+      "adapter": "browser"
+    },
+    "objective": {
+      "description": "Sign in locally with the username and password aliases. Verify the expected text on the signed-in landing page. Open QA Handbook from the Books list and open QA onboarding checklist. Verify the page title.",
+      "expected_outcomes": [
+        "QA Handbook",
+        "QA onboarding checklist"
+      ],
+      "test_data": {}
+    },
+    "sessions": [
+      "tester"
+    ],
+    "allow_submit": true,
+    "retain_fixture_data": false
+  },
+  "steps": [
+    {
+      "session": "tester",
+      "id": "login",
+      "goal": "Sign in locally with the username and password aliases. Verify the expected text on the signed-in landing page.",
+      "expected": "QA Handbook",
+      "field": "visible_text",
+      "needs_login": true,
+      "actions": [
+        "navigate",
+        "fill",
+        "click",
+        "submit",
+        "wait",
+        "check"
+      ],
+      "depends_on": []
+    },
+    {
+      "session": "tester",
+      "id": "book_page",
+      "goal": "Open QA Handbook from the Books list and open QA onboarding checklist. Verify the page title.",
+      "expected": "QA onboarding checklist",
+      "field": "title",
+      "needs_login": false,
+      "actions": [
+        "click",
+        "wait",
+        "check"
+      ],
+      "depends_on": [
+        "login"
+      ]
+    }
+  ]
+}
