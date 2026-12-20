@@ -36,6 +36,7 @@ class ApiCheck(CheckBase):
     item: bool = False
     session: Identifier | None = None
     status: int = Field(default=200, ge=100, le=599)
+    status_only: bool = False
     field: ValuePath = Field(default_factory=list)
 
     @model_validator(mode="after")

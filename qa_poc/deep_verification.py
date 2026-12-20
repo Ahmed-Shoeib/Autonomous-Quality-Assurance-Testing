@@ -22,7 +22,8 @@ RESOURCE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 def extend_plan(plan, profile):
     assertions = [*plan.assertions]
     for check in profile.checks:
-        assertions.append(AssertionSpec(rule_id=check.id, workflow_id=check.layer, expected=check.expected,
+        expected = check.status if isinstance(check, ApiCheck) and check.status_only else check.expected
+        assertions.append(AssertionSpec(rule_id=check.id, workflow_id=check.layer, expected=expected,
                                         depends_on=check.depends_on,
                                         required_capabilities={Capability(check.layer)}))
     result = TestPlan(objective=plan.objective, assertions=assertions)
@@ -97,11 +98,13 @@ class Support:
         value = "; ".join(f'{cookie["name"]}={cookie["value"]}' for cookie in cookies)
         return {"Cookie": value}
 
-    def read_http(self, path, *, session=None, **kwargs):
+    def read_http(self, path, *, session=None, read_body=True, **kwargs):
         if self.client is None:
             raise EvidenceUnavailable("API capability unavailable")
         try:
             with self.client.stream("GET", path, headers=self.session_headers(path, session), **kwargs) as response:
+                if not read_body:
+                    return response.status_code, None, response.headers.get("etag")
                 raw = bytearray()
                 for part in response.iter_bytes():
                     raw.extend(part)
@@ -159,7 +162,9 @@ class Support:
                 status, schema = self.get_json(self.profile.openapi_path)
                 if status != 200 or not isinstance(value_at(schema, ["paths", check.path, "get"]), dict):
                     raise EvidenceUnavailable("GET operation is missing in the reviewed API schema")
-            status, body = self.get_json(path, session=check.session)
+            status, body = self.get_json(path, session=check.session, read_body=not check.status_only)
+            if check.status_only:
+                return status == check.status, {"status": status}, {"status": check.status}
             if status != check.status:
                 return False, {"status": status}, {"status": check.status, "value": check.expected}
             value = value_at(body, check.field)
@@ -202,11 +207,10 @@ class Support:
         role = "api_explorer" if isinstance(check, ApiCheck) else "auth_db_explorer"
         event = {"proposal": {"agent": role, "goal_id": check.id, "tool": f"verify_{check.layer}",
                               "arguments": {"rule_id": check.id}},
-                 "result": {"action_id": f"deep_{check.id}", "ok": ok, "evidence_refs": [ref],
+            "result": {"action_id": f"deep_{check.id}", "ok": ok, "evidence_refs": [ref],
                             "observation": {"outcome": result.value}},
                  "tool_call_id": None}
-        self.board.action_history.append(event)
-        self.store.append("tool_events.jsonl", event)
+        self.browser.record_tool_event(event)
 
     def execute_check(self, check):
         board = self.board
@@ -230,6 +234,7 @@ class Support:
             return
         evidence = {"expected": expected, "observed": actual, "match": check.match}
         if isinstance(check, ApiCheck):
+            evidence.update(method="GET", path=check.path)
             session = check.session or self.profile.api_session
             if session:
                 evidence["browser_session"] = session

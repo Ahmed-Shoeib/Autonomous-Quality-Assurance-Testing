@@ -3,6 +3,7 @@ from collections import Counter
 from contextlib import contextmanager
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 from threading import Thread
 from urllib.parse import parse_qs
 
@@ -61,6 +62,13 @@ def functional_site(kind, *, reservation_heading="Book reservation"):
             if self.path == "/session":
                 signed_in = "session=allowed" in self.headers.get("Cookie", "")
                 return self.send_page("<p>Signed in</p>" if signed_in else "<p>Signed out</p>")
+            if self.path == "/api/status" and kind == "library":
+                data = json.dumps({"service": {"state": "ready"}}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                return self.wfile.write(data)
             return self.send_page("<p>Not found</p>", 404)
 
         def do_POST(self):

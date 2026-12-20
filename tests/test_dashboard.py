@@ -81,6 +81,33 @@ def test_reports_serve_real_evidence_and_reject_traversal(tmp_path):
         assert client.get("/api/runs/invalid/report").status_code == 404
 
 
+@pytest.mark.skipif(os.getenv("QA_INTEGRATION") != "1", reason="Requires Chromium PDF printing")
+def test_client_report_pdf_is_downloadable_only_from_local_session(tmp_path):
+    from qa_poc.report_pdf import report_document
+
+    cfg = settings(tmp_path)
+    folder = cfg.runs_dir / "run_123456abcdef"
+    folder.mkdir(parents=True)
+    report = {"target": {"url": "https://internal.example"}, "assertions": [
+        {"rule_id": "api_status", "workflow_id": "api", "outcome": "PASS", "actual": "private raw value"},
+        {"rule_id": "browser_title", "workflow_id": "browser", "outcome": "FAIL"},
+    ], "cleanup": {"outcome": "PASS"}}
+    document = report_document(folder.name, "<QA>", report)
+    assert "&lt;QA&gt;" in document and "api_status" in document
+    assert "private raw value" not in document and "internal.example" not in document
+    endpoint = f"/api/runs/{folder.name}/report.pdf"
+    with TestClient(create_app(cfg, tmp_path / "control")) as client:
+        assert client.get(endpoint).status_code == 401
+        client.get("/")
+        assert client.get(endpoint).status_code == 404
+        (folder / "report.json").write_text(json.dumps(report))
+        response = client.get(endpoint)
+        assert response.status_code == 200, response.text
+        assert response.headers["content-type"] == "application/pdf"
+        assert response.headers["content-disposition"] == f'attachment; filename="qa-report-{folder.name}.pdf"'
+        assert response.content.startswith(b"%PDF-")
+
+
 def test_version_mismatch_blocks_run_before_network_or_database(tmp_path):
     dashboard = Dashboard(settings(tmp_path), tmp_path / "control")
     source = build("clean", tmp_path / "source")

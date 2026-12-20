@@ -60,7 +60,7 @@ def test_run_finalizes_when_state_database_unavailable(tmp_path, monkeypatch):
     assert result["cleanup"]["outcome"] == "NOT_REQUIRED"
     assert {check["outcome"] for check in result["assertions"]} == {"BLOCKED"}
     assert json.loads((folder / "report.json").read_text())["stop_reason"] == result["stop_reason"]
-    assert "RUNNING" not in (folder / "report.md").read_text()
+    assert not (folder / "report.md").exists()
 
 
 @pytest.mark.parametrize(("check", "cleanup", "code"), [

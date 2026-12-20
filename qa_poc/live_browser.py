@@ -91,8 +91,9 @@ class BrowserPresenter:
             # Sample at observation boundaries without injecting anything into the target.
             fields = "input:not([type=button]):not([type=submit]), textarea, [contenteditable], [role=textbox]"
             masks = [frame.locator(fields) for frame in page.frames]
+            capture_limit = 2000 if not self.last_frame else 750
             image = page.screenshot(type="jpeg", quality=70, scale="css", mask=masks,
-                                    timeout=max(1, min(750, int(remaining_seconds * 1000))))
+                                    timeout=max(1, min(capture_limit, int(remaining_seconds * 1000))))
             pointer = self.pointer if self.pointer_page is page else None
             self._publish_frame(image, time.time(), session=name, pointer=pointer)
         except (Error, OSError):

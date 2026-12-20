@@ -14,10 +14,24 @@ function showView(view){state.view=view;document.querySelectorAll('.view').forEa
 document.querySelectorAll('[data-view]').forEach(node=>node.addEventListener('click',()=>showView(node.dataset.view)));
 $('configure').addEventListener('click',()=>showView('setup'));$('back-workspace').addEventListener('click',()=>showView('workspace'));
 function currentProject(){return state.projects.find(p=>p.id===state.projectId);}
-function updateProjects(){const selected=state.projectId;$('project-picker').innerHTML='<option value="">New project</option>'+state.projects.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');$('project-picker').value=selected||'';const p=currentProject();$('project-name').textContent=p?.name||'Select a project';$('target-url').textContent=p?.app_url||'Configure a target to start testing';updateControls();}
+function updateProjects() {
+  const project = currentProject();
+  $('project-picker').innerHTML = '<option value="">Select a project</option>' +
+    state.projects.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+  $('project-picker').value = state.projectId || '';
+  $('project-name').textContent = project?.name || 'Select a project';
+  $('target-url').textContent = project?.app_url || 'Configure a target to start testing';
+  const scope = $('project-api-scope');
+  scope.hidden = project?.kind !== 'browser';
+  const count = (project?.browser_verification?.checks || []).filter(check => check.layer === 'api').length;
+  scope.textContent = count ? `${count} API ${count === 1 ? 'check' : 'checks'} configured` : 'Browser only · No API checks configured';
+  updateControls();
+}
 const projectForm = $('project-form');
 const kind = projectForm.elements.kind;
 const approved = $('generic-approved');
+const apiChecks = $('api-checks');
+let verificationOrder = [];
 const projectJson = (id, fallback = null) => {
   const value = $(id).value.trim();
   if (!value) return fallback;
@@ -38,6 +52,88 @@ function fillRequest(request) {
   $('generic-submit').checked = Boolean(request?.allow_submit);
   $('generic-data').value = JSON.stringify(request?.objective.test_data || {}, null, 2);
 }
+function addApiRow(check) {
+  const row = $('api-check-template').content.firstElementChild.cloneNode(true);
+  const fields = {
+    id: check.id, path: check.path, status: check.status,
+    expected: check.status_only ? '' : JSON.stringify(check.expected),
+    field: check.field?.length ? JSON.stringify(check.field) : '',
+    match: check.match || 'equals', session: check.session || '',
+    depends_on: check.depends_on?.join(', ') || '',
+  };
+  for (const [name, value] of Object.entries(fields)) row.querySelector(`[data-api-field="${name}"]`).value = value;
+  row.dataset.item = check.item ? 'true' : 'false';
+  apiChecks.append(row);
+  return row;
+}
+function fillVerification(profile) {
+  const {checks = [], api_token_env, openapi_path, api_session, ...advanced} = profile || {};
+  apiChecks.replaceChildren();
+  verificationOrder = checks.map(check => check.id);
+  for (const check of checks) {
+    if (check.layer === 'api') addApiRow(check);
+  }
+  const remaining = checks.filter(check => check.layer !== 'api');
+  if (remaining.length) advanced.checks = remaining;
+  $('api-token-ref').value = api_token_env || '';
+  $('api-openapi-path').value = openapi_path || '';
+  $('api-default-session').value = api_session || '';
+  $('generic-verification').value = Object.keys(advanced).length ? JSON.stringify(advanced, null, 2) : '';
+}
+function verificationProfile() {
+  const advanced = projectJson('generic-verification', {});
+  if (!advanced || Array.isArray(advanced) || typeof advanced !== 'object' ||
+      ('checks' in advanced && !Array.isArray(advanced.checks))) {
+    throw Error('Enter an object with an optional checks array in Additional verification settings.');
+  }
+  const checks = [...(advanced.checks || [])];
+  for (const row of apiChecks.children) {
+    const get = name => row.querySelector(`[data-api-field="${name}"]`).value.trim();
+    const id = get('id');
+    const status = Number(get('status'));
+    const statusOnly = get('expected') === '';
+    let expected, field;
+    try {
+      expected = statusOnly ? status : JSON.parse(get('expected'));
+      field = get('field') ? JSON.parse(get('field')) : [];
+    } catch {
+      throw Error(`Use a valid JSON value and field path for API check “${id}”.`);
+    }
+    if (!Array.isArray(field) || field.some(part => typeof part !== 'string' && !Number.isInteger(part))) {
+      throw Error(`Use an array of JSON keys or indexes for API check “${id}”.`);
+    }
+    checks.push({id, layer:'api', path:get('path'), status, status_only:statusOnly,
+      field, expected, match:get('match'), session:get('session') || null,
+      item:row.dataset.item === 'true', depends_on:get('depends_on').split(',').map(name => name.trim()).filter(Boolean)});
+  }
+  const position = new Map(verificationOrder.map((id, index) => [id, index]));
+  const rank = check => position.get(check?.id) ?? position.size;
+  checks.sort((a, b) => rank(a) - rank(b));
+  const connectionFields = {
+    api_token_env: $('api-token-ref').value.trim(),
+    openapi_path: $('api-openapi-path').value.trim(),
+    api_session: $('api-default-session').value.trim(),
+  };
+  for (const [name, value] of Object.entries(connectionFields)) {
+    if (value) advanced[name] = value;
+  }
+  if (checks.length) advanced.checks = checks;
+  return Object.keys(advanced).length ? advanced : null;
+}
+$('add-api-check').addEventListener('click', () => {
+  const existing = new Set([...apiChecks.querySelectorAll('[data-api-field="id"]')].map(input => input.value.trim()));
+  let number = apiChecks.children.length + 1;
+  while (existing.has(`api_${number}`)) number++;
+  const row = addApiRow({id:`api_${number}`, path:'', status:200, status_only:true});
+  row.querySelector('[data-api-field="path"]').focus();
+  apiChecks.dispatchEvent(new Event('input', {bubbles:true}));
+});
+apiChecks.addEventListener('click', event => {
+  if (!event.target.closest('[data-remove-api]')) return;
+  event.target.closest('fieldset').remove();
+  $('add-api-check').focus();
+  apiChecks.dispatchEvent(new Event('input', {bubbles:true}));
+});
 function fillForm(project) {
   for (const input of projectForm.elements) {
     if (!input.name) continue;
@@ -54,7 +150,7 @@ function fillForm(project) {
   $('generic-plan').value = project.browser_plan ? JSON.stringify(project.browser_plan, null, 2) : '';
   $('generic-credentials').value = Object.keys(project.browser_credentials || {}).length ?
     JSON.stringify(project.browser_credentials, null, 2) : '';
-  $('generic-verification').value = project.browser_verification ? JSON.stringify(project.browser_verification, null, 2) : '';
+  fillVerification(project.browser_verification);
   approved.checked = false;
   showProjectKind();
   const flags = project.secrets_configured || state.inherited;
@@ -64,7 +160,7 @@ function fillForm(project) {
     projectForm.elements[node.dataset.secretStatus].placeholder = configured ? 'Saved securely' : 'Enter credential';
   });
   state.formDirty = false;
-  $('save-status').textContent = state.projectId ? 'Saved project' : 'Save the project to run it';
+  $('save-status').textContent = state.projectId ? 'Project saved' : 'Save the project to run it';
 }
 function selectProject(id) {
   state.projectId = id || null;
@@ -111,23 +207,27 @@ async function saveProject({omitPlan = false} = {}) {
     body.browser_request = browserRequest();
     body.browser_plan = omitPlan ? null : projectJson('generic-plan');
     body.browser_credentials = projectJson('generic-credentials', {});
-    body.browser_verification = projectJson('generic-verification');
+    body.browser_verification = verificationProfile();
   }
   const path = '/api/projects' + (state.projectId ? '/' + state.projectId : '');
-  const project = await api(path, state.projectId ? 'PUT' : 'POST', body);
+  const keepApproval = Boolean(body.browser_plan && approved.checked);
+  projectForm.inert = true;
+  let project;
+  try { project = await api(path, state.projectId ? 'PUT' : 'POST', body); }
+  finally { projectForm.inert = false; }
   state.projectId = project.id;
   const index = state.projects.findIndex(p => p.id === project.id);
   if (index < 0) state.projects.push(project);
   else state.projects[index] = project;
   fillForm(project);
+  approved.checked = keepApproval;
   updateProjects();
   localStorage.setItem('qa-project', project.id);
   return project;
 }
-projectForm.addEventListener('submit', async event => {
+projectForm.addEventListener('submit', event => {
   event.preventDefault();
-  try { await saveProject(); notify('Project saved.'); }
-  catch (error) { notify(error.message, true); }
+  projectAction(async () => { await saveProject(); notify('Project saved.'); });
 });
 $('generic-import').addEventListener('click', () => {
   try {
@@ -139,9 +239,7 @@ $('generic-import').addEventListener('click', () => {
     notify('Plan inputs loaded. Save the project and review the plan.');
   } catch (error) { notify(error.message, true); }
 });
-$('generic-draft').addEventListener('click', async () => {
-  const button = $('generic-draft');
-  button.disabled = true;
+$('generic-draft').addEventListener('click', () => projectAction(async () => {
   const previous = $('generic-plan').value;
   try {
     const project = await saveProject({omitPlan:true});
@@ -153,55 +251,98 @@ $('generic-draft').addEventListener('click', async () => {
     if (!$('generic-plan').value) $('generic-plan').value = previous;
     $('generic-plan').dispatchEvent(new Event('input', {bubbles:true}));
     notify(error.message, true);
-  } finally { button.disabled = false; }
-});
-$('validate-project').addEventListener('click', async () => {
+  }
+}));
+$('validate-project').addEventListener('click', () => projectAction(async () => {
   const button = $('validate-project');
-  button.disabled = true;
   button.textContent = 'Checking…';
   try {
     const project = await saveProject();
     const result = await api(`/api/projects/${project.id}/validate`, 'POST', {});
     notify(result.message);
-  } catch (error) { notify(error.message, true); }
-  finally { button.disabled = false; button.textContent = 'Verify connections'; }
-});
+  } finally { button.textContent = 'Verify connections'; }
+}));
+const needsSave = () => !state.projectId || state.formDirty;
 function updateControls() {
   const anyActive = Boolean(state.currentRunId);
-  const browser = currentProject()?.kind === 'browser';
-  $('start-run').disabled = !state.projectId || anyActive || state.busy;
-  $('start-run').title = browser && !approved.checked ? 'Review the browser plan in Project settings' : '';
+  $('start-run').disabled = anyActive || state.busy;
+  $('start-run').title = needsSave() ? 'Save your project settings before starting' : '';
+  $('settings-start').disabled = anyActive || state.busy;
+  $('settings-start').textContent = needsSave() ? 'Save and start' : 'Start run';
+  for (const id of ['project-picker', 'new-project', 'save-project', 'validate-project']) {
+    $(id).disabled = state.busy;
+  }
+  $('generic-draft').disabled = state.busy || kind.value !== 'browser';
   $('stop-run').disabled = !anyActive || state.busy || state.snapshot?.status === 'STOPPING';
   $('show-report').disabled = !state.snapshot?.report_available;
 }
-$('start-run').addEventListener('click', async () => {
-  const project = currentProject();
-  if (project?.kind === 'browser' && (state.formDirty || !project.browser_plan || !approved.checked)) {
-    showView('setup');
-    notify('Save the browser project, then review and approve its plan.');
-    return;
-  }
+async function projectAction(action) {
+  if (state.busy) return;
   state.busy = true;
   updateControls();
+  try { await action(); }
+  catch (error) { notify(error.message, true); }
+  finally { state.busy = false; updateControls(); }
+}
+async function startProject() {
+  const project = currentProject();
+  if (project.kind === 'browser' && (!project.browser_plan || !approved.checked)) {
+    showView('setup');
+    const next = project.browser_plan ? approved : $('generic-draft');
+    requestAnimationFrame(() => next.focus());
+    notify(project.browser_plan ? 'Review the saved browser plan and check the approval box. Then select Start run.' :
+      'Project saved. Draft or import a browser plan before starting.');
+    return;
+  }
+  let result;
   try {
-    const result = await api(`/api/projects/${state.projectId}/start`, 'POST', {
+    result = await api(`/api/projects/${project.id}/start`, 'POST', {
       approved: approved.checked, review_token: project.review_token,
     });
-    approved.checked = false;
-    state.currentRunId = result.run_id;
-    showView('workspace');
-    await selectRun(result.run_id);
-    notify('Run started. The agent is connecting to your application.');
-    loadRuns().catch(() => {});
-  } catch (error) { notify(error.message, true); }
-  finally { state.busy = false; updateControls(); }
+  } catch (error) {
+    showView('setup');
+    throw error;
+  }
+  approved.checked = false;
+  state.currentRunId = result.run_id;
+  showView('workspace');
+  notify('Run started. The agent is connecting to your application.');
+  await selectRun(result.run_id);
+  loadRuns().catch(() => {});
+}
+$('start-run').addEventListener('click', () => {
+  if (needsSave()) {
+    showView('setup');
+    $('settings-start').focus({preventScroll:true});
+    notify('Save your project settings before starting. Select Save and start when ready.');
+    return;
+  }
+  projectAction(startProject);
 });
+$('settings-start').addEventListener('click', () => projectAction(async () => {
+  if (needsSave()) await saveProject();
+  await startProject();
+}));
 $('stop-run').addEventListener('click',async()=>{state.busy=true;updateControls();try{await api('/api/stop','POST',{});notify('Stop requested. The current operation will finish before test data is cleaned up.');if(state.currentRunId)await selectRun(state.currentRunId);}catch(error){notify(error.message,true);}finally{state.busy=false;updateControls();}});
-function renderAgents(snapshot){const status=snapshot?.agent_status||{};const isLive=active();$('agent-grid').innerHTML=agents.map(([role,name,description,glyph,cls])=>{const info=status[role]||{};const label=!snapshot?'READY':isLive?(info.status||'WAITING'):(info.actions?'FINISHED':'NOT RUN');return `<article class="agent-card ${cls} ${isLive&&label==='ACTIVE'?'current':''}"><div class="agent-top"><span class="agent-icon">${icon(glyph)}</span><span class="badge ${esc(label)}">${esc(title(label))}</span></div><h3>${name}</h3><div class="agent-description">${description}</div><div class="agent-bottom"><strong>${format(info.actions)} ${info.actions===1?'action':'actions'}</strong><span class="agent-last" title="${esc(info.last_tool||'')}">${esc(info.last_tool?title(info.last_tool):'Awaiting execution')}</span></div></article>`;}).join('');}
+function renderAgents(snapshot) {
+  const status = snapshot?.agent_status || {};
+  const isLive = active();
+  const reviewedFinished = snapshot?.mode === 'browser_llm' && snapshot.status === 'COMPLETED';
+  const apiChecks = (snapshot?.assertions || []).filter(check => check.workflow_id === 'api');
+  $('agent-grid').innerHTML = agents.map(([role, name, description, glyph, cls]) => {
+    const info = status[role] || {};
+    const label = !snapshot ? 'READY' : isLive ? info.status || 'WAITING' : info.actions ? 'FINISHED' : 'NOT RUN';
+    let detail = info.last_tool ? title(info.last_tool) : 'Awaiting execution';
+    if (role === 'api_explorer' && reviewedFinished && !info.actions) {
+      detail = apiChecks.length ? 'API checks did not execute' : 'No API checks configured';
+    }
+    return `<article class="agent-card ${cls} ${isLive && label === 'ACTIVE' ? 'current' : ''}"><div class="agent-top"><span class="agent-icon">${icon(glyph)}</span><span class="badge ${esc(label)}">${esc(title(label))}</span></div><h3>${name}</h3><div class="agent-description">${description}</div><div class="agent-bottom"><strong>${format(info.actions)} ${info.actions === 1 ? 'action' : 'actions'}</strong><span class="agent-last" title="${esc(detail)}">${esc(detail)}</span></div></article>`;
+  }).join('');
+}
 function evidenceLinks(runId,refs){return `<div class="evidence-list">${(refs||[]).map(ref=>`<a href="/api/runs/${encodeURIComponent(runId)}/artifacts/${ref.split('/').map(encodeURIComponent).join('/')}" target="_blank" rel="noopener">${esc(ref)}</a>`).join('')}</div>`;}
 function renderEvents(snapshot){const events=(snapshot?.events||[]).filter(e=>state.filter==='all'||(e.proposal?.agent||e.agent)===state.filter);const key=JSON.stringify([events,state.filter]);if(key===state.eventKey)return;state.eventKey=key;const feed=$('activity-feed');const nearBottom=feed.scrollHeight-feed.scrollTop-feed.clientHeight<80;$('event-count').textContent=`${snapshot?.events?.length||0} events`;feed.innerHTML=events.length?events.map(event=>{const role=event.proposal?.agent||event.agent;const name=agents.find(a=>a[0]===role)?.[1]||'Run';const ok=event.result?.ok!==false&&event.kind!=='errors';const action=event.proposal?.tool?title(event.proposal.tool):title(event.event||event.error_type||'Event');const reason=event.proposal?.reason||event.message||(event.wait_seconds?`Retrying after ${event.wait_seconds.toFixed(1)} seconds`:'');const timeText=event.timestamp?new Date(event.timestamp).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'';return `<div class="event"><span class="event-symbol ${ok?'':'error'}">${icon(ok?'check':'close')}</span><div class="event-body"><div class="event-meta"><span class="event-agent">${esc(name)}</span><time>${esc(timeText)}</time></div><p><strong>${esc(action)}</strong>${event.result?' · '+(ok?'Executed':'Inconclusive'):''}</p>${reason?`<p>${esc(reason)}</p>`:''}${event.result?`<details><summary>View observation</summary><pre>${esc(JSON.stringify(event.result.observation,null,2))}</pre>${evidenceLinks(snapshot.run_id,event.result.evidence_refs)}</details>`:''}</div></div>`;}).join(''):'<div class="empty-state">No activity for this selection yet.</div>';if(nearBottom)feed.scrollTop=feed.scrollHeight;}
 document.querySelectorAll('[data-agent]').forEach(button=>button.addEventListener('click',()=>{state.filter=button.dataset.agent;document.querySelectorAll('[data-agent]').forEach(node=>node.classList.toggle('active',node===button));renderEvents(state.snapshot);}));
-function renderSnapshot(snapshot){state.snapshot=snapshot;const isLive=active();if(isLive)state.currentRunId=snapshot.run_id;else if(state.currentRunId===snapshot.run_id)state.currentRunId=null;$('run-state').textContent=title(snapshot.status);$('run-state').className='badge '+snapshot.status;$('run-meta').textContent=snapshot.run_id+(snapshot.metadata?.workflow==='authentication'?' / Authentication':'')+' · '+(snapshot.started_at?new Date(snapshot.started_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'Connecting');renderAgents(snapshot);renderEvents(snapshot);$('feed-status').textContent=isLive?'Connected':'Run ended';$('browser-url').textContent=snapshot.metadata?.app_url||currentProject()?.app_url||'Target browser';$('browser-live').classList.toggle('live',isLive&&Boolean(snapshot.frame));const hasFrame=Boolean(snapshot.frame);$('browser-frame').hidden=!hasFrame;$('browser-empty').hidden=hasFrame;$('frame-status').textContent=hasFrame?(isLive?'Live · ':'Last frame · ')+new Date(snapshot.frame.captured_at*1000).toLocaleTimeString():isLive?'Connecting to the browser…':'No browser frames captured';if(hasFrame&&state.lastFrame!==snapshot.frame.captured_at){state.lastFrame=snapshot.frame.captured_at;refreshFrame();}renderPointer();const checks=snapshot.assertions||[];const count=outcome=>checks.filter(c=>c.outcome===outcome).length;$('pass-count').textContent=count('PASS');$('fail-count').textContent=count('FAIL');$('blocked-count').textContent=count('BLOCKED')+count('INCONCLUSIVE');$('actions-used').textContent=format(snapshot.budgets.actions)+(snapshot.metadata?.limits?' / '+format(snapshot.metadata.limits.actions):'');$('tokens-used').textContent=format(snapshot.budgets.model_tokens);$('execution-mode').textContent={llm:'Autonomous agents',browser_llm:'Reviewed browser',baseline:'Fixed suite',random:'Random baseline'}[snapshot.mode]||'Connecting';$('check-list').innerHTML=checks.map(c=>`<div class="check-item ${esc(c.outcome)}">${icon(c.outcome==='PASS'?'check':c.outcome==='FAIL'?'close':'history')}<span>${esc(ruleLabels[c.rule_id]||title(c.rule_id))}</span><span class="badge ${esc(c.outcome)}">${esc(c.outcome)}</span></div>`).join('');$('result-subtitle').textContent=snapshot.stop_reason||(isLive?'Checks update as the agents collect evidence':'Evidence-backed checks across every layer');updateControls();}
+function renderSnapshot(snapshot){state.snapshot=snapshot;const isLive=active();if(isLive)state.currentRunId=snapshot.run_id;else if(state.currentRunId===snapshot.run_id)state.currentRunId=null;$('run-state').textContent=title(snapshot.status);$('run-state').className='badge '+snapshot.status;$('run-meta').textContent=[snapshot.metadata?.project_name,snapshot.run_id].filter(Boolean).join(' · ')+(snapshot.metadata?.workflow==='authentication'?' / Authentication':'')+' · '+(snapshot.started_at?new Date(snapshot.started_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'Connecting');renderAgents(snapshot);renderEvents(snapshot);$('feed-status').textContent=isLive?'Connected':'Run ended';$('browser-url').textContent=snapshot.metadata?.app_url||currentProject()?.app_url||'Target browser';$('browser-live').classList.toggle('live',isLive&&Boolean(snapshot.frame));const hasFrame=Boolean(snapshot.frame);$('browser-frame').hidden=!hasFrame;$('browser-empty').hidden=hasFrame;$('frame-status').textContent=hasFrame?(isLive?'Live · ':'Last frame · ')+new Date(snapshot.frame.captured_at*1000).toLocaleTimeString():isLive?'Connecting to the browser…':'No browser frames captured';if(hasFrame&&state.lastFrame!==snapshot.frame.captured_at){state.lastFrame=snapshot.frame.captured_at;refreshFrame();}renderPointer();const checks=snapshot.assertions||[];const count=outcome=>checks.filter(c=>c.outcome===outcome).length;$('pass-count').textContent=count('PASS');$('fail-count').textContent=count('FAIL');$('blocked-count').textContent=count('BLOCKED')+count('INCONCLUSIVE');$('actions-used').textContent=format(snapshot.budgets.actions)+(snapshot.metadata?.limits?' / '+format(snapshot.metadata.limits.actions):'');$('tokens-used').textContent=format(snapshot.budgets.model_tokens);$('execution-mode').textContent={llm:'Autonomous agents',browser_llm:'Reviewed browser',baseline:'Fixed suite',random:'Random baseline'}[snapshot.mode]||'Connecting';$('check-list').innerHTML=checks.map(c=>`<div class="check-item ${esc(c.outcome)}">${icon(c.outcome==='PASS'?'check':c.outcome==='FAIL'?'close':'history')}<span>${esc(ruleLabels[c.rule_id]||title(c.rule_id))}</span><span class="badge ${esc(c.outcome)}">${esc(c.outcome)}</span></div>`).join('');$('result-subtitle').textContent=snapshot.stop_reason||(isLive?'Checks update as the agents collect evidence':'Evidence-backed checks across every layer');updateControls();}
 function renderPointer() {
   const image = $('browser-frame');
   const pointer = state.snapshot?.frame?.pointer;
@@ -228,7 +369,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')$('browser-panel').c
 async function loadRuns(){const data=await api('/api/runs');state.runs=data.runs;state.currentRunId=data.current_run_id;$('run-count').textContent=data.runs.length;$('history-total').textContent=`${format(data.runs.length)} saved runs`;$('history-body').innerHTML=data.runs.length?data.runs.map(run=>`<tr><td><strong>${esc(run.project_name)}</strong><small>${esc(run.run_id)}</small></td><td>${run.started_at?esc(new Date(run.started_at).toLocaleString()):'—'}</td><td><span class="badge ${run.active?'RUNNING':''}">${esc(run.active?'Running':{llm:'Autonomous agents',browser_llm:'Reviewed browser',baseline:'Fixed suite',random:'Random baseline'}[run.mode]||run.mode)}</span></td><td>${run.report_available?`<span class="history-count">${run.counts.PASS} passed</span><span class="history-count fail">${run.counts.FAIL} failed</span>`:'Report pending'}</td><td><div class="table-actions"><button class="button secondary small" data-open-run="${run.run_id}">Open run</button><button class="button secondary small" data-report-run="${run.run_id}" ${run.report_available?'':'disabled'}>Show Report</button></div></td></tr>`).join(''):'<tr><td colspan="5"><div class="empty-state">Your completed runs will appear here.</div></td></tr>';updateControls();return data;}
 $('refresh-runs').addEventListener('click',()=>loadRuns().catch(error=>notify(error.message,true)));
 $('history-body').addEventListener('click',async event=>{const open=event.target.closest('[data-open-run]'),report=event.target.closest('[data-report-run]');try{if(open){await selectRun(open.dataset.openRun);showView('workspace');}if(report)await showReport(report.dataset.reportRun);}catch(error){notify(error.message,true);}});
-async function showReport(runId){const data=await api(`/api/runs/${runId}/report`),r=data.report;$('report-title').textContent=runId;$('download-report').href=`/api/runs/${runId}/artifacts/report.md`;const counts=['PASS','FAIL','BLOCKED','INCONCLUSIVE'];let html=`<div class="report-meta"><span>Execution: <strong>${esc(r.execution_mode)}</strong></span><span>Source verified: <strong>${r.source_verified?'Yes':'No'}</strong></span><span>Cleanup: <strong>${esc(r.cleanup.outcome)}</strong></span></div><div class="report-summary">${counts.map(outcome=>`<div class="report-stat"><strong>${r.assertions.filter(c=>c.outcome===outcome).length}</strong><span>${title(outcome)}</span></div>`).join('')}</div><p>${esc(r.stop_reason)}</p><h3>Checks & evidence</h3>`;html+=r.assertions.map(c=>`<details class="report-check"><summary><span>${esc(ruleLabels[c.rule_id]||c.rule_id)}</span><span class="badge ${esc(c.outcome)}">${esc(c.outcome)}</span></summary><div class="detail-content"><p>Expected</p><pre>${esc(typeof c.expected==='string'?c.expected:JSON.stringify(c.expected,null,2))}</pre><p>Observed</p><pre>${esc(JSON.stringify(c.actual,null,2))}</pre>${evidenceLinks(runId,c.evidence_refs)}</div></details>`).join('');html+='<h3>Findings & likely faulty code</h3>';if(!r.bug_candidates.length)html+='<div class="review">No failing checks were recorded in this run.</div>';for(const bug of r.bug_candidates){const d=bug.diagnosis||{};html+=`<article class="finding"><h4>${esc(ruleLabels[bug.rule_id]||bug.rule_id)}</h4><div class="report-meta"><span>Behavior: ${esc(bug.behavioral_status)}</span><span>Cause: ${esc(bug.root_cause_status)}</span></div><p>${esc(d.explanation||'Source diagnosis is not available for this finding.')}</p><div class="finding-label">Reproduction steps</div>${(d.replay||[]).map(replay=>`<p>Attempt ${replay.attempt} · ${replay.reproduced?'Reproduced':'Not reproduced'}</p><ol>${replay.steps.map(step=>`<li>${esc(typeof step==='string'?step:JSON.stringify(step))}</li>`).join('')}</ol>`).join('')||'<p>No completed replay was recorded.</p>'}<div class="finding-label">Likely source location</div>${d.source?`<p>${esc(d.source.file)}</p><pre>${esc((d.source.lines||[]).map(row=>`${row.line}: ${row.text}`).join('\n'))}</pre>`:'<p>Unconfirmed</p>'}<p>${esc(d.uncertainty||'')}</p>${evidenceLinks(runId,[...new Set([...(bug.evidence_refs||[]),...(d.evidence_refs||[])])])}</article>`;}html+='<h3>Agent activity</h3><div class="report-summary">'+agents.map(([role,name])=>`<div class="report-stat"><strong>${format(r.agent_activity?.[role]?.executed_actions)}</strong><span>${name}</span></div>`).join('')+'</div>';if(r.agent_reviews?.diagnosis?.conclusion)html+=`<div class="review">${esc(r.agent_reviews.diagnosis.conclusion)}</div>`;html+='<h3>Evidence library</h3>'+evidenceLinks(runId,data.evidence);$('report-content').innerHTML=html;if(!$('report-dialog').open)$('report-dialog').showModal();}
+async function showReport(runId){const data=await api(`/api/runs/${runId}/report`),r=data.report;$('report-title').textContent=runId;$('download-pdf').href=`/api/runs/${runId}/report.pdf`;const deliveryChannel=data.delivery?.channel==='telegram'?'Telegram':'Delivery';const deliveryLabels={DISABLED:'Off',NOT_CONFIGURED:'Sender setup required',PENDING:'Preparing delivery',ACCEPTED:'Accepted',FAILED:'Failed',UNCONFIRMED:'Unconfirmed'};const deliveryStatus=deliveryLabels[data.delivery?.status]||'Not requested for this run';const counts=['PASS','FAIL','BLOCKED','INCONCLUSIVE'];let html=`<div class="report-meta"><span>Execution: <strong>${esc(r.execution_mode)}</strong></span><span>Source verified: <strong>${r.source_verified?'Yes':'No'}</strong></span><span>Cleanup: <strong>${esc(r.cleanup.outcome)}</strong></span><span>${esc(deliveryChannel)}: <strong>${esc(deliveryStatus)}</strong></span></div><div class="report-summary">${counts.map(outcome=>`<div class="report-stat"><strong>${r.assertions.filter(c=>c.outcome===outcome).length}</strong><span>${title(outcome)}</span></div>`).join('')}</div><p>${esc(r.stop_reason)}</p><h3>Checks & evidence</h3>`;html+=r.assertions.map(c=>`<details class="report-check"><summary><span>${esc(ruleLabels[c.rule_id]||c.rule_id)}</span><span class="badge ${esc(c.outcome)}">${esc(c.outcome)}</span></summary><div class="detail-content"><p>Expected</p><pre>${esc(typeof c.expected==='string'?c.expected:JSON.stringify(c.expected,null,2))}</pre><p>Observed</p><pre>${esc(JSON.stringify(c.actual,null,2))}</pre>${evidenceLinks(runId,c.evidence_refs)}</div></details>`).join('');html+='<h3>Findings & likely faulty code</h3>';if(!r.bug_candidates.length)html+='<div class="review">No failing checks were recorded in this run.</div>';for(const bug of r.bug_candidates){const d=bug.diagnosis||{};html+=`<article class="finding"><h4>${esc(ruleLabels[bug.rule_id]||bug.rule_id)}</h4><div class="report-meta"><span>Behavior: ${esc(bug.behavioral_status)}</span><span>Cause: ${esc(bug.root_cause_status)}</span></div><p>${esc(d.explanation||'Source diagnosis is not available for this finding.')}</p><div class="finding-label">Reproduction steps</div>${(d.replay||[]).map(replay=>`<p>Attempt ${replay.attempt} · ${replay.reproduced?'Reproduced':'Not reproduced'}</p><ol>${replay.steps.map(step=>`<li>${esc(typeof step==='string'?step:JSON.stringify(step))}</li>`).join('')}</ol>`).join('')||'<p>No completed replay was recorded.</p>'}<div class="finding-label">Likely source location</div>${d.source?`<p>${esc(d.source.file)}</p><pre>${esc((d.source.lines||[]).map(row=>`${row.line}: ${row.text}`).join('\n'))}</pre>`:'<p>Unconfirmed</p>'}<p>${esc(d.uncertainty||'')}</p>${evidenceLinks(runId,[...new Set([...(bug.evidence_refs||[]),...(d.evidence_refs||[])])])}</article>`;}html+='<h3>Agent activity</h3><div class="report-summary">'+agents.map(([role,name])=>`<div class="report-stat"><strong>${format(r.agent_activity?.[role]?.executed_actions)}</strong><span>${name}</span></div>`).join('')+'</div>';if(r.agent_reviews?.diagnosis?.conclusion)html+=`<div class="review">${esc(r.agent_reviews.diagnosis.conclusion)}</div>`;html+='<h3>Evidence library</h3>'+evidenceLinks(runId,data.evidence);$('report-content').innerHTML=html;if(!$('report-dialog').open)$('report-dialog').showModal();}
 $('show-report').addEventListener('click',()=>showReport(state.runId).catch(error=>notify(error.message,true)));$('close-report').addEventListener('click',()=>$('report-dialog').close());$('report-dialog').addEventListener('click',event=>{if(event.target===$('report-dialog')){const rect=event.target.getBoundingClientRect();if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)event.target.close();}});
 async function initialize(){renderAgents(null);try{const data=await api('/api/projects');state.projects=data.projects;state.defaults=data.defaults;state.inherited=data.inherited_secrets;const saved=localStorage.getItem('qa-project');selectProject(state.projects.some(p=>p.id===saved)?saved:state.projects[0]?.id);const runs=await loadRuns();if(runs.current_run_id||runs.runs[0])await selectRun(runs.current_run_id||runs.runs[0].run_id);if(location.pathname==='/browser-workspace')showView('setup');if(!state.projects.length)notify('Create a project to connect your target and start a new run.');}catch(error){notify(error.message,true);}}
 initialize();

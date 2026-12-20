@@ -98,7 +98,7 @@ All four specialists participate in `llm` mode: Diagnosis reads the run summary 
 
 Set `BROWSER_HEADLESS=false` in `.env` to make this the default. `BROWSER_SLOW_MO_MS=120` and `BROWSER_TYPE_DELAY_MS=20` control playback speed of actual interactions. `--headless` hides the browser for automated runs. These settings do not replace model decisions with recorded actions.
 
-The terminal prints an absolute `report.md` path as soon as a run starts. The file initially says RUNNING, then is replaced by the final report after checks and cleanup, including handled errors or Ctrl+C. Completion prints pass/fail/blocked counts. To print a saved report in the terminal:
+The terminal prints the run directory and final counts. Use the report command to export a saved run as PDF. The runner keeps structured JSON evidence for evaluation.
 
 ```powershell
 .\.venv\Scripts\python -m qa_poc.cli report
@@ -139,7 +139,7 @@ runs/run_*/
   shared_state.json    # persisted blackboard (also saved in PostgreSQL)
   assertions.json
   report.json
-  report.md
+  report.pdf (generated on export)
   cleanup.json
   screenshots/
   api_evidence/

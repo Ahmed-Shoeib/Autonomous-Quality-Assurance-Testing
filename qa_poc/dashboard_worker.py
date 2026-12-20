@@ -32,9 +32,15 @@ def main():
         else:
             run_one(cfg, payload["mode"])
     finally:
-        finished.set()
-        thread.join(timeout=2)
-        (control / "worker.json").write_text(json.dumps({"status": "FINISHED", "heartbeat": time.time()}), encoding="utf-8")
+        try:
+            folder = cfg.runs_dir / settings["dashboard_run_id"]
+            if (folder / "report.json").is_file():
+                from .report_delivery import deliver_report
+                deliver_report(control, folder, cfg.browsers_path)
+        finally:
+            finished.set()
+            thread.join(timeout=2)
+            (control / "worker.json").write_text(json.dumps({"status": "FINISHED", "heartbeat": time.time()}), encoding="utf-8")
 
 
 if __name__ == "__main__":

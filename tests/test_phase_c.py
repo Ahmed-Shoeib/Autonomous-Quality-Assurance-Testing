@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from phase_c_sites import functional_site
+from playwright.sync_api import TimeoutError
 from qa_poc.browser_actions import FunctionalBrowser, UncertainSubmission
 from qa_poc.browser_workflow import run_reviewed_workflow
 from qa_poc.config import ModelBrowserSettings
@@ -76,7 +77,7 @@ def test_native_form_success_failure_dependency_and_stale_recovery(tmp_path):
         assert report["cleanup"]["browser_sessions"]["outcome"] == "PASS"
         assert report["cleanup"]["application_data"] == {"outcome": "RETENTION_INTENDED",
             "authorized_post_attempts": 1, "removal_verified": False}
-        assert "Application data: **RETENTION_INTENDED**" in (folder / "report.md").read_text(encoding="utf-8")
+        assert not (folder / "report.md").exists()
         assert counts["/reserve"] == 1
         assert submissions == [{"reader": ["Demo Reader"], "branch": ["North"], "reminder": ["on"]}]
         trace = (folder / "tool_events.jsonl").read_text()
@@ -164,3 +165,37 @@ def test_slow_read_only_navigation_completes_before_run_deadline(tmp_path):
         workflow = plan(url, [step("slow_page", "Slow page ready", [])])
         report, _ = run_reviewed_workflow(config(tmp_path), workflow, chooser=Script([action("check")]))
     assert report["assertions"][0]["outcome"] == "PASS"
+
+
+@pytest.mark.parametrize("timeouts", [1, 2])
+def test_initial_navigation_timeout_retries_once_and_reports_its_stage(tmp_path, monkeypatch, timeouts):
+    import json
+
+    navigate = FunctionalBrowser.navigate
+    attempts = []
+
+    def slow_start(browser, reload=False):
+        attempts.append(reload)
+        if len(attempts) <= timeouts:
+            raise TimeoutError("Internal diagnostics must stay out of the report")
+        return navigate(browser, reload)
+
+    monkeypatch.setattr(FunctionalBrowser, "navigate", slow_start)
+    with functional_site("library") as (url, counts, _):
+        chooser = Script([action("check")])
+        workflow = plan(url, [step("library", "Community Library", [])])
+        result, folder = run_reviewed_workflow(config(tmp_path), workflow, chooser=chooser)
+
+    assert attempts == [False, False]
+    assert not counts
+    assert "initial_navigation_retry" in (folder / "browser_events.jsonl").read_text()
+    if timeouts == 1:
+        assert result["assertions"][0]["outcome"] == "PASS"
+        assert chooser.calls == 1
+    else:
+        assert result["assertions"][0]["outcome"] == "BLOCKED"
+        assert chooser.calls == 0
+        error = json.loads((folder / "errors.jsonl").read_text())
+        assert error["stage"] == "initial navigation"
+        assert "did not finish opening" in result["stop_reason"]
+        assert "Internal diagnostics" not in error["message"]

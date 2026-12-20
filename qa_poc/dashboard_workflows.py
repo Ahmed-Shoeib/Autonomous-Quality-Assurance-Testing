@@ -2,6 +2,7 @@
 import os
 from typing import Annotated, Literal
 
+from dotenv import dotenv_values
 from pydantic import Field, model_validator
 
 from .deep_contracts import VerificationProfile
@@ -14,6 +15,22 @@ LocalReference = Annotated[str, Field(pattern=r"^QA_(BROWSER|VERIFIER|STAGING)_[
 class SessionReferences(Contract):
     username: LocalReference
     password: LocalReference
+
+
+def resolve_session_accounts(sessions: dict[str, SessionReferences]) -> dict[str, dict[str, str]]:
+    if not sessions:
+        return {}
+    local = dotenv_values(".env", interpolate=False)
+    accounts = {}
+    for session, refs in sessions.items():
+        account = {}
+        for field, name in refs.model_dump().items():
+            value = os.environ.get(name, local.get(name))
+            if not value:
+                raise ValueError(f"Set the test account reference {name} in the dashboard environment or repository .env")
+            account[field] = value
+        accounts[session] = account
+    return accounts
 
 
 class BrowserLaunch(Contract):
@@ -52,10 +69,4 @@ class BrowserLaunch(Contract):
                 raise ValueError("The reviewed verifier URL reference is unavailable")
 
     def resolve_credentials(self):
-        accounts = {}
-        for session, refs in self.credentials.items():
-            account = {key: os.getenv(name, "") for key, name in refs.model_dump().items()}
-            if not all(account.values()):
-                raise ValueError("A reviewed test account reference is unavailable")
-            accounts[session] = account
-        return accounts
+        return resolve_session_accounts(self.credentials)

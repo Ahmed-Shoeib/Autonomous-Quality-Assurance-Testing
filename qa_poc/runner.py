@@ -9,9 +9,8 @@ class BudgetExpired(RuntimeError):
 
 def run_workflow(board, store, make_adapter, execute, *, browser_headless):
     print(f"Run {board.run_id}; mode={board.mode}; evidence={store.folder}", flush=True)
-    report_path = (store.folder / "report.md").resolve()
-    report_path.write_text(f"# QA run {board.run_id}\n\nStatus: RUNNING. This is a placeholder; final checks and cleanup are written when the run ends.\n", encoding="utf-8")
-    print(f"Report (finalized when run ends): {report_path}", flush=True)
+    report_path = (store.folder / "report.json").resolve()
+    print(f"Run data (available when run ends): {report_path}", flush=True)
     print(f"Browser: {'hidden' if browser_headless else 'visible'}", flush=True)
     adapter = None
     interrupted = False

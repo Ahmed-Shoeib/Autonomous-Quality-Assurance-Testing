@@ -22,10 +22,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic_core import PydanticCustomError
 
 from .preflight import verify_deployment
 from .config import ModelBrowserSettings, Settings, model_api_key
-from .dashboard_workflows import BrowserLaunch, SessionReferences
+from .dashboard_workflows import BrowserLaunch, SessionReferences, resolve_session_accounts
 from .deep_contracts import VerificationProfile
 from .workflow_contracts import ReviewedWorkflow, WorkflowRequest
 from .storage import EVIDENCE_DIRECTORIES
@@ -110,7 +111,7 @@ class Project(BaseModel):
         if self.browser_request is None or str(httpx.URL(self.app_url)).rstrip("/") != str(self.browser_request.target.url).rstrip("/"):
             raise ValueError("Set the reviewed browser request to the project target URL")
         if self.browser_plan is not None and self.browser_plan.request != self.browser_request:
-            raise ValueError("The reviewed plan differs from the project inputs. Draft or import an updated plan.")
+            raise PydanticCustomError("browser_plan_mismatch", "The reviewed plan differs from the project inputs.")
         return self
 
 
@@ -393,11 +394,11 @@ def create_app(cfg=None, root=None):
         return response
 
     @app.exception_handler(ValidationError)
-    async def invalid(request, exc):
-        return JSONResponse({"detail": "Configuration contains invalid values"}, status_code=422)
-
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request, exc):
+        if any(error["type"] == "browser_plan_mismatch" for error in exc.errors()):
+            return JSONResponse({"detail": "The plan differs from the project inputs. Select Draft plan, import matching inputs, or clear the old plan before saving."},
+                                status_code=422)
         return JSONResponse({"detail": "Configuration contains invalid values"}, status_code=422)
 
     @app.get("/")
@@ -437,11 +438,10 @@ def create_app(cfg=None, root=None):
         try:
             if state.projects[project_id]["config"].get("kind") == "browser":
                 project, _ = state.browser_settings_for(project_id)
-                for refs in project.browser_credentials.values():
-                    if not all(os.getenv(name) for name in refs.model_dump().values()):
-                        raise ValueError("A configured test account reference is unavailable")
                 if project.browser_plan:
                     state.reviewed_launch(project, approved=True)
+                else:
+                    resolve_session_accounts(project.browser_credentials)
                 return {"status": "READY", "message": "Project configuration and available credential references checked"}
             state.preflight(project_id)
             return {"status": "READY", "message": "Website, API, source version and database connections verified"}
@@ -550,13 +550,32 @@ def create_app(cfg=None, root=None):
             raise HTTPException(404, "Report is available when the run finishes")
         refs = [str(path.relative_to(folder)).replace("\\", "/") for sub in EVIDENCE_DIRECTORIES
                 for path in (folder / sub).glob("*") if path.is_file()]
-        return {"report": data, "evidence": refs}
+        control = state.root / run_id
+        delivery = read_json(control / "report_delivery.json", None)
+        return {"report": data, "evidence": refs, "delivery": delivery}
+
+    @app.get("/api/runs/{run_id}/report.pdf")
+    def report_pdf(run_id: str):
+        from .report_pdf import ensure_pdf
+
+        folder = state.folder(run_id)
+        data = read_json(folder / "report.json")
+        if not data:
+            raise HTTPException(404, "Report is available when the run finishes")
+        metadata = read_json(state.root / run_id / "control.json", {})
+        try:
+            path = ensure_pdf(folder, state.cfg.browsers_path, data, metadata.get("project_name") or "QA Studio")
+            pdf = path.read_bytes()
+        except (OSError, ValueError, subprocess.SubprocessError):
+            raise HTTPException(503, "Could not generate the PDF. Check your local Chromium installation and try again.") from None
+        return Response(pdf, media_type="application/pdf",
+                        headers={"Content-Disposition": f'attachment; filename="qa-report-{run_id}.pdf"'})
 
     @app.get("/api/runs/{run_id}/artifacts/{artifact:path}")
     def artifact(run_id: str, artifact: str):
         folder = state.folder(run_id).resolve()
         path = (folder / artifact).resolve()
-        if not path.is_relative_to(folder) or not path.is_file() or path.suffix not in (".json", ".jsonl", ".png", ".md"):
+        if not path.is_relative_to(folder) or not path.is_file() or path.suffix not in (".json", ".jsonl", ".png"):
             raise HTTPException(404, "Evidence not found")
         # No HTML/SVG execution or arbitrary source/credential file access.
         return FileResponse(path)

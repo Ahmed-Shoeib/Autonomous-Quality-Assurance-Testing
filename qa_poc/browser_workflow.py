@@ -131,18 +131,7 @@ def _event(browser, role, step, action_id, name, ok, reason, ref, call_id=None):
     event = {"proposal": {"agent": role, "goal_id": step.id, "tool": name, "arguments": {}},
              "result": {"action_id": action_id, "ok": ok, "evidence_refs": [ref], "observation": {"result": reason}},
              "tool_call_id": call_id}
-    browser.board.action_history.append(event)
-    browser.store.append("tool_events.jsonl", event)
-    if browser.presenter is not None:
-        activity = browser.board.agent_status.setdefault(role, {})
-        activity.update(status="ACTIVE", actions=activity.get("actions", 0) + 1, last_tool=name)
-        for other, state in browser.board.agent_status.items():
-            if other != role:
-                state["status"] = "WAITING"
-        try:
-            browser.store.save()
-        except OSError:
-            pass
+    browser.record_tool_event(event)
 
 
 def _matches(step, value):

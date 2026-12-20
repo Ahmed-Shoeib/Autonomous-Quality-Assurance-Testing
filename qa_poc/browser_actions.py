@@ -76,6 +76,7 @@ class FunctionalBrowser(BrowserAdapter):
         self.submission_page = None
         self.post_allowed = False
         self.post_uncertain = False
+        self.document_read_timed_out = False
         self.deadline = time.monotonic() + config.max_seconds
         self.allowed_origin = origin(target.url)
 
@@ -88,6 +89,22 @@ class FunctionalBrowser(BrowserAdapter):
     def timeout(self, limit=4):
         self.check_stop()
         return max(1, int(min(limit, self.deadline - time.monotonic()) * 1000))
+
+    def record_tool_event(self, event):
+        self.board.action_history.append(event)
+        self.store.append("tool_events.jsonl", event)
+        if self.presenter is not None:
+            role = event["proposal"]["agent"]
+            activity = self.board.agent_status.setdefault(role, {})
+            activity.update(status="ACTIVE", actions=activity.get("actions", 0) + 1,
+                            last_tool=event["proposal"]["tool"])
+            for other, state in self.board.agent_status.items():
+                if other != role:
+                    state["status"] = "WAITING"
+            try:
+                self.store.save()
+            except OSError:
+                pass
 
     def setup(self):
         self.open_browser()
@@ -124,9 +141,12 @@ class FunctionalBrowser(BrowserAdapter):
         try:
             limit = 4 if request.method == "POST" else 12
             response = route.fetch(max_redirects=0, max_retries=0, timeout=self.timeout(limit), **options)
-        except (Error, BudgetExpired):
+        except (Error, BudgetExpired) as exc:
             if request.method == "POST":
                 self.post_uncertain = self.submission_outcome_uncertain = True
+            elif (isinstance(exc, TimeoutError) and request.is_navigation_request()
+                  and request.resource_type == "document" and request.frame == self.page.main_frame):
+                self.document_read_timed_out = True
             route.abort()
             return
         try:
@@ -146,11 +166,30 @@ class FunctionalBrowser(BrowserAdapter):
         self.active = name
         self.page = self.sessions[name]
         if self.page.url == "about:blank":
-            self.navigate()
+            self.open_start_page()
+
+    def open_start_page(self):
+        for attempt in (1, 2):
+            try:
+                self.navigate()
+                return
+            except Error as exc:
+                if not (isinstance(exc, TimeoutError) or self.document_read_timed_out):
+                    raise
+                self.check_stop()
+                if attempt == 1:
+                    self.store.append("browser_events.jsonl", {"event": "initial_navigation_retry",
+                        "message": "The website took too long to open. Retrying the start page once."})
+        message = ("Setup blocked: The website did not finish opening within 12 seconds on either attempt. "
+                   "Check that the project URL opens, then try the run again.")
+        self.store.append("errors.jsonl", {"error_type": "TimeoutError", "stage": "initial navigation",
+                                          "message": message})
+        raise BudgetExpired(message)
 
     def navigate(self, reload=False):
         if self.presenter is not None:
             self.presenter.pointer_page = None
+        self.document_read_timed_out = False
         options = {"wait_until": "domcontentloaded", "timeout": self.timeout(12)}
         response = self.page.reload(**options) if reload else self.page.goto(str(self.target.url), **options)
         if response is not None:

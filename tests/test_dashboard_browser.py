@@ -13,6 +13,11 @@ from qa_poc.dashboard import create_app
 from test_phase_c import plan, step
 
 
+@pytest.fixture(autouse=True)
+def disable_real_report_delivery(monkeypatch):
+    monkeypatch.setenv("QA_REPORT_CHANNEL", "off")
+
+
 def config(tmp_path):
     return ModelBrowserSettings(_env_file=None, runs_dir=tmp_path / "runs",
                                 browsers_path=Path(".local/browsers").resolve(), llm_api_key="fixture-model-key")
@@ -32,6 +37,28 @@ def test_dashboard_browser_requires_approval_and_local_connection_references(tmp
         response = client.post("/api/browser/start", json=data)
         assert response.status_code == 400
         assert "fixture-model-key" not in response.text
+
+
+def test_dashboard_test_account_references_survive_restart_with_local_env(tmp_path, monkeypatch):
+    from qa_poc.dashboard_workflows import BrowserLaunch
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("QA_BROWSER_TEST_USER", "process-test-user")
+    monkeypatch.delenv("QA_BROWSER_TEST_PASSWORD", raising=False)
+    Path(".env").write_text("QA_BROWSER_TEST_USER=file-test-user\nQA_BROWSER_TEST_PASSWORD=fixture-password\n")
+    launch = BrowserLaunch(plan=plan("http://127.0.0.1:8200", [
+        step("member", "Library", [], session="member", needs_login=True),
+    ], sessions=["member"]), approved=True, credentials={
+        "member": {"username": "QA_BROWSER_TEST_USER", "password": "QA_BROWSER_TEST_PASSWORD"},
+    })
+    launch.check_local_references()
+    assert launch.resolve_credentials() == {
+        "member": {"username": "process-test-user", "password": "fixture-password"},
+    }
+    monkeypatch.setenv("QA_BROWSER_TEST_PASSWORD", "")
+    with pytest.raises(ValueError, match="QA_BROWSER_TEST_PASSWORD") as error:
+        launch.check_local_references()
+    assert "fixture-password" not in str(error.value)
 
 
 @pytest.mark.skipif(os.getenv("QA_INTEGRATION") != "1", reason="Requires real Chromium")
@@ -57,6 +84,7 @@ def test_dashboard_browser_worker_completes_without_task_databases(tmp_path, mon
             workspace = client.get("/browser-workspace")
             assert 'id="browser-frame"' in workspace.text
             assert 'id="live-pointer"' in workspace.text
+            assert 'id="api-checks-section"' in workspace.text
             reviewed = plan(url, [step("reservation", "Book reservation", ["click"],
                                        gate={"field": "path", "value": "/reservation"})])
             draft_request = reviewed.request.model_dump(mode="json")
@@ -73,8 +101,21 @@ def test_dashboard_browser_worker_completes_without_task_databases(tmp_path, mon
             assert client.post(project_url + "/start", json={"approved": True}).status_code == 400
             body = {k: v for k, v in saved.json().items() if k not in {"id", "review_token", "secrets_configured"}}
             body["browser_plan"] = reviewed.model_dump(mode="json")
+            body["browser_verification"] = {"checks": [
+                {"layer": "api", "id": "api_status", "path": "/reservation", "status_only": True,
+                 "expected": 200, "depends_on": ["reservation"]},
+                {"layer": "api", "id": "api_body", "path": "/api/status", "field": ["service", "state"],
+                 "expected": "ready"},
+                {"layer": "api", "id": "api_wrong_status", "path": "/api/status", "status_only": True,
+                 "status": 204, "expected": 204},
+            ]}
             updated = client.put(project_url, json=body)
             assert updated.status_code == 200, updated.text
+            changed_request = {**draft_request, "objective": {
+                **draft_request["objective"], "description": "Check a different objective",
+            }}
+            mismatched = client.put(project_url, json={**body, "browser_request": changed_request})
+            assert mismatched.status_code == 422 and "Draft plan" in mismatched.json()["detail"]
             assert client.post(project_url + "/start", json={
                 "approved": True, "review_token": saved.json()["review_token"],
             }).status_code == 400
@@ -101,7 +142,18 @@ def test_dashboard_browser_worker_completes_without_task_databases(tmp_path, mon
                 time.sleep(.15)
             report = client.get(f"/api/runs/{run}/report")
             assert report.status_code == 200, snapshot
-            assert report.json()["report"]["assertions"][0]["outcome"] == "PASS"
+            data = report.json()
+            assert data["delivery"] == {"status": "DISABLED", "channel": "off"}
+            assert not (cfg.runs_dir / run / "report.md").exists()
+            checks = {check["rule_id"]: check for check in data["report"]["assertions"]}
+            assert {key: check["outcome"] for key, check in checks.items()} == {
+                "reservation": "PASS", "api_status": "PASS", "api_body": "PASS", "api_wrong_status": "FAIL",
+            }
+            assert checks["api_status"]["actual"] == {"status": 200}
+            assert checks["api_body"]["actual"] == {"status": 200, "value": "ready"}
+            assert checks["api_wrong_status"]["actual"] == {"status": 200}
+            assert checks["api_status"]["evidence_refs"]
+            assert snapshot["agent_status"]["api_explorer"]["actions"] == 3
             assert "fixture-model-key" not in report.text
             assert counts["/reserve"] == 0
             assert client.get(f"/api/runs/{run}/frame").status_code == 200

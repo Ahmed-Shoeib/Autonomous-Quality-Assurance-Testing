@@ -104,7 +104,7 @@ def evaluate_task_case(cfg, mode, evaluation_id, folder, row):
             row.update(status="REPORTED", run_id=result["run_id"],
                        assertions={c["rule_id"]: c["outcome"] for c in result["assertions"]},
                        failures=[b["rule_id"] for b in result["bug_candidates"]],
-                       cleanup=result["cleanup"]["outcome"], report=str(report_folder / "report.md"),
+                       cleanup=result["cleanup"]["outcome"], report=str(report_folder / "report.json"),
                        budgets_used=result["budgets_used"])
         finally:
             process.terminate()
@@ -196,6 +196,28 @@ def main():
                             if args.verification else None)
             result, _ = run_reviewed_workflow(browser_cfg, plan, credentials=credentials, verification=verification)
             raise SystemExit(run_exit_code(result))
+        if args.command == "report":
+            from .report_pdf import ensure_pdf
+            cfg = BrowserSettings()
+            if args.run_id:
+                folder = (cfg.runs_dir / args.run_id).resolve()
+                if folder.parent != cfg.runs_dir.resolve():
+                    raise ValueError("Run ID must name a direct run folder")
+                path = folder / "report.json"
+            else:
+                candidates = list(cfg.runs_dir.glob("run_*/report.json"))
+                if not candidates:
+                    raise ValueError("No saved reports yet")
+                path = max(candidates, key=lambda p: p.stat().st_mtime)
+            if not path.is_file():
+                raise ValueError("Report not found for the selected run")
+            result = json.loads(path.read_text(encoding="utf-8"))
+            try:
+                pdf = ensure_pdf(path.parent, cfg.browsers_path, result)
+            except (OSError, subprocess.SubprocessError):
+                raise ValueError("Could not generate the PDF. Check your local Chromium installation.") from None
+            print(f"Report: {pdf.resolve()}", flush=True)
+            return
         cfg = Settings()
         if getattr(args, "agent_layout", None):
             if args.mode != "llm":
@@ -203,22 +225,7 @@ def main():
             cfg = cfg.model_copy(update={"agent_layout": args.agent_layout})
         if getattr(args, "browser_headless", None) is not None:
             cfg = cfg.model_copy(update={"browser_headless": args.browser_headless})
-        if args.command == "report":
-            if args.run_id:
-                folder = (cfg.runs_dir / args.run_id).resolve()
-                if folder.parent != cfg.runs_dir.resolve():
-                    raise ValueError("Run ID must name a direct run folder")
-                path = folder / "report.md"
-            else:
-                candidates = list(cfg.runs_dir.glob("run_*/report.md"))
-                if not candidates:
-                    raise ValueError("No saved reports yet")
-                path = max(candidates, key=lambda p: p.stat().st_mtime)
-            if not path.is_file():
-                raise ValueError("Report not found for the selected run")
-            print(f"Report: {path.resolve()}\n", flush=True)
-            print(path.read_text(encoding="utf-8"))
-        elif args.command == "doctor":
+        if args.command == "doctor":
             for label, url in (("application", cfg.test_database_url), ("agent state", cfg.agent_state_database_url), ("read-only verifier", cfg.verifier_database_url)):
                 engine = create_engine(url.get_secret_value())
                 with engine.connect() as conn:

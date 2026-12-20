@@ -9,6 +9,20 @@ body{font-size:16px}.page-heading p{font-size:16px}.button{font-size:14px}.butto
 .generic-advanced { border: 1px solid var(--border); border-radius: .6rem; padding: .75rem; }
 .generic-advanced summary { cursor: pointer; }
 .generic-plan-actions { padding: 0; justify-content: flex-start; border: 0; }
+.api-check { min-width: 0; border: 1px solid var(--border); border-radius: .6rem; margin: 0 0 1rem; padding: 1rem; }
+.api-check legend { color: var(--green); font-weight: 600; padding: 0 .4rem; }
+.api-check .generic-advanced, .api-check [data-remove-api], .api-connections { margin-top: 1rem; }
+.api-check .generic-advanced .form-grid, .api-connections .form-grid { margin-top: .8rem; }
+.dialog-actions { flex-wrap: wrap; gap: .5rem; }
+.project-switcher { display: flex; align-items: center; gap: .65rem; min-width: 0; }
+.project-switcher label { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.project-switcher select { min-width: 0; max-width: 20rem; padding: .4rem .6rem; border: 1px solid var(--border); border-radius: 6px; background-color: white; color: var(--ink); font-size: 13px; }
+@media (max-width: 700px) {
+  .topbar { height: auto; display: grid; gap: .45rem; padding-block: .65rem; }
+  .project-switcher { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .25rem .45rem; }
+  .project-switcher label { grid-column: 1 / -1; }
+  .project-switcher select { max-width: none; }
+}
 #live-pointer {
   position: absolute; top: 0; left: 0; width: 18px; height: 18px;
   border-radius: 50%; background: #f43f5e; border: 3px solid #fff;
