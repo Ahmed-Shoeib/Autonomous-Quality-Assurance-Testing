@@ -118,13 +118,16 @@ def test_client_report_pdf_is_downloadable_only_from_local_session(tmp_path):
     report = {"target": {"url": "https://internal.example"}, "assertions": [
         {"rule_id": "api_status", "workflow_id": "api", "outcome": "PASS", "actual": "private raw value"},
         {"rule_id": "browser_title", "workflow_id": "browser", "outcome": "FAIL"},
-    ], "cleanup": {"outcome": "PASS"}}
+    ], "cleanup": {"outcome": "PASS"}, "bug_candidates": [{"rule_id": "browser_title", "diagnosis": {
+        "source": {"file": "src/fixture.py", "lines": [{"line": 6, "text": "title = 'Fixture'"}]},
+    }}]}
     document = report_document(folder.name, "<QA>", report)
     assert "&lt;QA&gt;" in document and "api_status" in document
     assert "private raw value" not in document and "internal.example" not in document
     endpoint = f"/api/runs/{folder.name}/report.pdf"
     with TestClient(create_app(cfg, tmp_path / "control")) as client:
         assert client.get(endpoint).status_code == 401
+        assert client.get(endpoint + "?include_source=true").status_code == 401
         client.get("/")
         assert client.get(endpoint).status_code == 404
         (folder / "report.json").write_text(json.dumps(report))
@@ -133,6 +136,10 @@ def test_client_report_pdf_is_downloadable_only_from_local_session(tmp_path):
         assert response.headers["content-type"] == "application/pdf"
         assert response.headers["content-disposition"] == f'attachment; filename="qa-report-{folder.name}.pdf"'
         assert response.content.startswith(b"%PDF-")
+        source_pdf = client.get(endpoint + "?include_source=true")
+        assert source_pdf.status_code == 200
+        assert source_pdf.content.startswith(b"%PDF-") and source_pdf.content != response.content
+        assert (folder / "report-with-source.pdf").is_file()
 
 
 def test_version_mismatch_blocks_run_before_network_or_database(tmp_path):

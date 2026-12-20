@@ -420,6 +420,10 @@ async function showReport(runId) {
   const checks = report.assertions || [];
   $('report-title').textContent = runId;
   $('download-pdf').href = `/api/runs/${encodeURIComponent(runId)}/report.pdf`;
+  const sourcePdf = $('download-source-pdf');
+  sourcePdf.href = `${$('download-pdf').href}?include_source=true`;
+  sourcePdf.hidden = !(report.bug_candidates || []).some(bug =>
+    bug.diagnosis?.source?.file && bug.diagnosis.source.lines?.length);
   const channel = data.delivery?.channel === 'telegram' ? 'Telegram' : 'Delivery';
   const deliveryLabels = {DISABLED:'Off', NOT_CONFIGURED:'Sender setup required', PENDING:'Preparing delivery',
     ACCEPTED:'Accepted', FAILED:'Failed', UNCONFIRMED:'Unconfirmed'};

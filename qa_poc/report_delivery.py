@@ -14,7 +14,7 @@ class DeliverySettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="QA_REPORT_", env_file=".env", extra="ignore",
                                       hide_input_in_errors=True)
     channel: str = "telegram"
-    include_source: bool = False
+    include_source: bool = True
 
 
 def deliver_report(control, folder, browsers_path):

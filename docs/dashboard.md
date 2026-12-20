@@ -83,7 +83,7 @@ Use **Download client PDF** in a completed report for a summary of the checks, f
 
 ### Automatic Telegram delivery
 
-Telegram sends the client summary by default. Set `QA_REPORT_INCLUDE_SOURCE=true` in the local `.env` to include a separate source appendix when the recipient is approved to receive source excerpts.
+Telegram includes a source appendix when a finding contains source evidence. Set `QA_REPORT_INCLUDE_SOURCE=false` in the local `.env` to send the client summary without excerpts. The dashboard offers a separate PDF with source when source evidence is available.
 
 1. Open [@BotFather](https://t.me/BotFather) in Telegram and use `/newbot`. Open your new bot's chat and press **Start** or send a message.
 2. Add `QA_TELEGRAM_BOT_TOKEN` to the repository's ignored `.env`. Enter the bot token as the value locally. If you previously customized delivery, set `QA_REPORT_CHANNEL=telegram`.

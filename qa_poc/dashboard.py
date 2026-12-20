@@ -566,7 +566,7 @@ def create_app(cfg=None, root=None):
         return {"report": data, "evidence": refs, "delivery": delivery}
 
     @app.get("/api/runs/{run_id}/report.pdf")
-    def report_pdf(run_id: str):
+    def report_pdf(run_id: str, include_source: bool = False):
         from .report_pdf import ensure_pdf
 
         folder = state.folder(run_id)
@@ -575,12 +575,14 @@ def create_app(cfg=None, root=None):
             raise HTTPException(404, "Report is available when the run finishes")
         metadata = read_json(state.root / run_id / "control.json", {})
         try:
-            path = ensure_pdf(folder, state.cfg.browsers_path, data, metadata.get("project_name") or "QA Studio")
+            path = ensure_pdf(folder, state.cfg.browsers_path, data, metadata.get("project_name") or "QA Studio",
+                              include_source=include_source)
             pdf = path.read_bytes()
         except (OSError, ValueError, subprocess.SubprocessError):
             raise HTTPException(503, "Could not generate the PDF. Check your local Chromium installation and try again.") from None
+        suffix = "-with-source" if include_source else ""
         return Response(pdf, media_type="application/pdf",
-                        headers={"Content-Disposition": f'attachment; filename="qa-report-{run_id}.pdf"'})
+                        headers={"Content-Disposition": f'attachment; filename="qa-report-{run_id}{suffix}.pdf"'})
 
     @app.get("/api/runs/{run_id}/artifacts/{artifact:path}")
     def artifact(run_id: str, artifact: str):
