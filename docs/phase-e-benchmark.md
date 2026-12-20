@@ -1,5 +1,7 @@
 # Phase E benchmark preparation
 
+> Historical five-target specification. The approved 360-slot controlled campaign, separate public cohort and comparison reuse are defined in the [evaluation scope decision](../chatprompt/evaluation-scope-decision.md). Keep this specification for earlier matrices and seals.
+
 The two-target pilot is development evidence. The [machine-readable candidate matrix](phase-e-matrix.json) specifies five targets and 25 public objectives. A private release package and independently prepared holdout are required before freezing final measurement.
 
 Use the [case and reset review](phase-e-case-review.md), [contributor assignment](phase-e-contributor-assignment.md) and [launch and recovery runbook](phase-e-launch-runbook.md) for the readiness work. The [resource estimate](phase-e-resource-estimate.md) is based on saved development measurements.

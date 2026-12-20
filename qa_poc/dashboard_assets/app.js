@@ -60,6 +60,7 @@ function addApiRow(check) {
     field: check.field?.length ? JSON.stringify(check.field) : '',
     match: check.match || 'equals', session: check.session || '',
     depends_on: check.depends_on?.join(', ') || '',
+    response_contract: check.response_contract ? JSON.stringify(check.response_contract) : '',
   };
   for (const [name, value] of Object.entries(fields)) row.querySelector(`[data-api-field="${name}"]`).value = value;
   row.dataset.item = check.item ? 'true' : 'false';
@@ -92,18 +93,20 @@ function verificationProfile() {
     const id = get('id');
     const status = Number(get('status'));
     const statusOnly = get('expected') === '';
-    let expected, field;
+    let expected, field, responseContract;
     try {
       expected = statusOnly ? status : JSON.parse(get('expected'));
       field = get('field') ? JSON.parse(get('field')) : [];
+      responseContract = get('response_contract') ? JSON.parse(get('response_contract')) : null;
     } catch {
-      throw Error(`Use a valid JSON value and field path for API check “${id}”.`);
+      throw Error(`Use valid JSON for the expected value, field path and response contract in API check “${id}”.`);
     }
     if (!Array.isArray(field) || field.some(part => typeof part !== 'string' && !Number.isInteger(part))) {
       throw Error(`Use an array of JSON keys or indexes for API check “${id}”.`);
     }
     checks.push({id, layer:'api', path:get('path'), status, status_only:statusOnly,
       field, expected, match:get('match'), session:get('session') || null,
+      ...(responseContract === null ? {} : {response_contract: responseContract}),
       item:row.dataset.item === 'true', depends_on:get('depends_on').split(',').map(name => name.trim()).filter(Boolean)});
   }
   const position = new Map(verificationOrder.map((id, index) => [id, index]));
@@ -369,7 +372,89 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')$('browser-panel').c
 async function loadRuns(){const data=await api('/api/runs');state.runs=data.runs;state.currentRunId=data.current_run_id;$('run-count').textContent=data.runs.length;$('history-total').textContent=`${format(data.runs.length)} saved runs`;$('history-body').innerHTML=data.runs.length?data.runs.map(run=>`<tr><td><strong>${esc(run.project_name)}</strong><small>${esc(run.run_id)}</small></td><td>${run.started_at?esc(new Date(run.started_at).toLocaleString()):'—'}</td><td><span class="badge ${run.active?'RUNNING':''}">${esc(run.active?'Running':{llm:'Autonomous agents',browser_llm:'Reviewed browser',baseline:'Fixed suite',random:'Random baseline'}[run.mode]||run.mode)}</span></td><td>${run.report_available?`<span class="history-count">${run.counts.PASS} passed</span><span class="history-count fail">${run.counts.FAIL} failed</span>`:'Report pending'}</td><td><div class="table-actions"><button class="button secondary small" data-open-run="${run.run_id}">Open run</button><button class="button secondary small" data-report-run="${run.run_id}" ${run.report_available?'':'disabled'}>Show Report</button></div></td></tr>`).join(''):'<tr><td colspan="5"><div class="empty-state">Your completed runs will appear here.</div></td></tr>';updateControls();return data;}
 $('refresh-runs').addEventListener('click',()=>loadRuns().catch(error=>notify(error.message,true)));
 $('history-body').addEventListener('click',async event=>{const open=event.target.closest('[data-open-run]'),report=event.target.closest('[data-report-run]');try{if(open){await selectRun(open.dataset.openRun);showView('workspace');}if(report)await showReport(report.dataset.reportRun);}catch(error){notify(error.message,true);}});
-async function showReport(runId){const data=await api(`/api/runs/${runId}/report`),r=data.report;$('report-title').textContent=runId;$('download-pdf').href=`/api/runs/${runId}/report.pdf`;const deliveryChannel=data.delivery?.channel==='telegram'?'Telegram':'Delivery';const deliveryLabels={DISABLED:'Off',NOT_CONFIGURED:'Sender setup required',PENDING:'Preparing delivery',ACCEPTED:'Accepted',FAILED:'Failed',UNCONFIRMED:'Unconfirmed'};const deliveryStatus=deliveryLabels[data.delivery?.status]||'Not requested for this run';const counts=['PASS','FAIL','BLOCKED','INCONCLUSIVE'];let html=`<div class="report-meta"><span>Execution: <strong>${esc(r.execution_mode)}</strong></span><span>Source verified: <strong>${r.source_verified?'Yes':'No'}</strong></span><span>Cleanup: <strong>${esc(r.cleanup.outcome)}</strong></span><span>${esc(deliveryChannel)}: <strong>${esc(deliveryStatus)}</strong></span></div><div class="report-summary">${counts.map(outcome=>`<div class="report-stat"><strong>${r.assertions.filter(c=>c.outcome===outcome).length}</strong><span>${title(outcome)}</span></div>`).join('')}</div><p>${esc(r.stop_reason)}</p><h3>Checks & evidence</h3>`;html+=r.assertions.map(c=>`<details class="report-check"><summary><span>${esc(ruleLabels[c.rule_id]||c.rule_id)}</span><span class="badge ${esc(c.outcome)}">${esc(c.outcome)}</span></summary><div class="detail-content"><p>Expected</p><pre>${esc(typeof c.expected==='string'?c.expected:JSON.stringify(c.expected,null,2))}</pre><p>Observed</p><pre>${esc(JSON.stringify(c.actual,null,2))}</pre>${evidenceLinks(runId,c.evidence_refs)}</div></details>`).join('');html+='<h3>Findings & likely faulty code</h3>';if(!r.bug_candidates.length)html+='<div class="review">No failing checks were recorded in this run.</div>';for(const bug of r.bug_candidates){const d=bug.diagnosis||{};html+=`<article class="finding"><h4>${esc(ruleLabels[bug.rule_id]||bug.rule_id)}</h4><div class="report-meta"><span>Behavior: ${esc(bug.behavioral_status)}</span><span>Cause: ${esc(bug.root_cause_status)}</span></div><p>${esc(d.explanation||'Source diagnosis is not available for this finding.')}</p><div class="finding-label">Reproduction steps</div>${(d.replay||[]).map(replay=>`<p>Attempt ${replay.attempt} · ${replay.reproduced?'Reproduced':'Not reproduced'}</p><ol>${replay.steps.map(step=>`<li>${esc(typeof step==='string'?step:JSON.stringify(step))}</li>`).join('')}</ol>`).join('')||'<p>No completed replay was recorded.</p>'}<div class="finding-label">Likely source location</div>${d.source?`<p>${esc(d.source.file)}</p><pre>${esc((d.source.lines||[]).map(row=>`${row.line}: ${row.text}`).join('\n'))}</pre>`:'<p>Unconfirmed</p>'}<p>${esc(d.uncertainty||'')}</p>${evidenceLinks(runId,[...new Set([...(bug.evidence_refs||[]),...(d.evidence_refs||[])])])}</article>`;}html+='<h3>Agent activity</h3><div class="report-summary">'+agents.map(([role,name])=>`<div class="report-stat"><strong>${format(r.agent_activity?.[role]?.executed_actions)}</strong><span>${name}</span></div>`).join('')+'</div>';if(r.agent_reviews?.diagnosis?.conclusion)html+=`<div class="review">${esc(r.agent_reviews.diagnosis.conclusion)}</div>`;html+='<h3>Evidence library</h3>'+evidenceLinks(runId,data.evidence);$('report-content').innerHTML=html;if(!$('report-dialog').open)$('report-dialog').showModal();}
+function reportIssue(runId, issue) {
+  if (!issue) return '<p>No issue recorded.</p>';
+  const details = [title(issue.category), title(issue.code), issue.check_id].filter(Boolean);
+  if (issue.elapsed_ms != null) details.push(`${issue.elapsed_ms} ms`);
+  if (issue.unmet_conditions?.length) details.push(issue.unmet_conditions.join(', '));
+  return `<p>${esc(details.join(' · '))}</p>${evidenceLinks(runId, issue.evidence_refs)}`;
+}
+
+function reportCoverage(runId, coverage, checks) {
+  if (coverage?.status !== 'mapped') return '<p>No approved requirement mapping for this run.</p>';
+  const byId = new Map(checks.map(check => [check.rule_id, check]));
+  return coverage.requirements.map(row => {
+    const linked = row.check_ids.map(id => {
+      const check = byId.get(id);
+      return `<li>${esc(id)} · ${esc(title(check?.outcome || 'UNTESTED'))}${evidenceLinks(runId, check?.evidence_refs)}</li>`;
+    }).join('');
+    return `<details class="report-check"><summary><span>${esc(row.id)} · ${esc(row.expected)}</span>
+      <span class="badge ${esc(row.outcome)}">${esc(title(row.outcome))}</span></summary>
+      <div class="detail-content">${row.reason ? `<p>${esc(row.reason)}</p>` : ''}${linked ? `<ul>${linked}</ul>` : ''}</div></details>`;
+  }).join('');
+}
+
+function renderFinding(runId, bug) {
+  const diagnosis = bug.diagnosis || {};
+  const replays = (diagnosis.replay || []).map(replay => {
+    const outcome = replay.outcome || (replay.reproduced ? 'REPRODUCED' : 'NOT_REPRODUCED');
+    const steps = (replay.steps || []).map(step => `<li>${esc(typeof step === 'string' ? step : JSON.stringify(step))}</li>`);
+    return `<p>Attempt ${esc(replay.attempt)} · ${esc(title(outcome))}</p>
+      ${replay.reason ? `<p>${esc(replay.reason)}</p>` : ''}${steps.length ? `<ol>${steps.join('')}</ol>` : ''}`;
+  }).join('');
+  const source = diagnosis.source;
+  const sourceLines = (source?.lines || []).map(row => `${row.line}: ${row.text}`).join('\n');
+  return `<article class="finding"><h4>${esc(ruleLabels[bug.rule_id] || bug.rule_id)}</h4>
+    <div class="report-meta"><span>Evidence · ${esc(title(bug.evidence_level || bug.behavioral_status))}</span>
+    <span>Independent cause · ${esc(title(bug.independent_cause || 'NOT_ESTABLISHED'))}</span></div>
+    ${diagnosis.explanation ? `<p>${esc(diagnosis.explanation)}</p>` : ''}
+    <div class="finding-label">Reproduction</div>${replays || '<p>No replay recorded.</p>'}
+    ${source ? `<div class="finding-label">Likely source location</div><p>${esc(source.file)}</p><pre>${esc(sourceLines)}</pre>` : ''}
+    ${diagnosis.uncertainty ? `<p>${esc(diagnosis.uncertainty)}</p>` : ''}
+    ${evidenceLinks(runId, [...new Set([...(bug.evidence_refs || []), ...(diagnosis.evidence_refs || [])])])}</article>`;
+}
+
+async function showReport(runId) {
+  const data = await api(`/api/runs/${encodeURIComponent(runId)}/report`);
+  const report = data.report;
+  const checks = report.assertions || [];
+  $('report-title').textContent = runId;
+  $('download-pdf').href = `/api/runs/${encodeURIComponent(runId)}/report.pdf`;
+  const channel = data.delivery?.channel === 'telegram' ? 'Telegram' : 'Delivery';
+  const deliveryLabels = {DISABLED:'Off', NOT_CONFIGURED:'Sender setup required', PENDING:'Preparing delivery',
+    ACCEPTED:'Accepted', FAILED:'Failed', UNCONFIRMED:'Unconfirmed'};
+  const delivery = deliveryLabels[data.delivery?.status] || 'No delivery requested';
+  const totals = ['PASS', 'FAIL', 'BLOCKED', 'INCONCLUSIVE'].map(outcome =>
+    `<div class="report-stat"><strong>${checks.filter(check => check.outcome === outcome).length}</strong>
+    <span>${title(outcome)}</span></div>`).join('');
+  const checkDetails = checks.map(check => `<details class="report-check"><summary>
+    <span>${esc(ruleLabels[check.rule_id] || check.rule_id)}</span>
+    <span class="badge ${esc(check.outcome)}">${esc(check.outcome)}</span></summary>
+    <div class="detail-content"><p>Expected</p><pre>${esc(JSON.stringify(check.expected, null, 2))}</pre>
+    <p>Observed</p><pre>${esc(JSON.stringify(check.actual, null, 2))}</pre>
+    ${evidenceLinks(runId, check.evidence_refs)}</div></details>`).join('');
+  const issues = (report.issues || []).map(issue => `<li>${reportIssue(runId, issue)}</li>`).join('');
+  const findings = (report.bug_candidates || []).map(bug => renderFinding(runId, bug)).join('');
+  const activity = agents.map(([role, name]) => `<div class="report-stat">
+    <strong>${format(report.agent_activity?.[role]?.executed_actions)}</strong><span>${esc(name)}</span></div>`).join('');
+  $('report-content').innerHTML = `
+    <div class="report-meta"><span>Execution status · <strong>${esc(title(report.execution_status || 'NOT_RECORDED'))}</strong></span>
+    <span>Objective outcome · <strong>${esc(title(report.objective_outcome || 'UNMAPPED'))}</strong></span>
+    <span>Mode · <strong>${esc(title(report.execution_mode || 'NOT_RECORDED'))}</strong></span>
+    <span>Cleanup · <strong>${esc(report.cleanup?.outcome || 'Not recorded')}</strong></span>
+    <span>${esc(channel)} · <strong>${esc(delivery)}</strong></span></div>
+    <div class="report-summary">${totals}</div>
+    <h3>Requirement coverage</h3>${reportCoverage(runId, report.requirement_coverage, checks)}
+    <h3>Execution issues</h3><p><strong>First failure</strong></p>${reportIssue(runId, report.first_failure)}
+    <p><strong>Final stopping reason</strong></p><p>${esc(report.stop_reason || 'No stopping reason recorded.')}</p>
+    ${report.stopping_issue ? reportIssue(runId, report.stopping_issue) : ''}
+    ${issues ? `<details class="report-check"><summary>Issue timeline</summary><ol>${issues}</ol></details>` : ''}
+    <h3>Checks &amp; evidence</h3>${checkDetails}<h3>Findings</h3>${findings || '<p>No failing checks recorded.</p>'}
+    <h3>Agent activity</h3><div class="report-summary">${activity}</div>
+    ${report.agent_reviews?.diagnosis?.conclusion ? `<div class="review">${esc(report.agent_reviews.diagnosis.conclusion)}</div>` : ''}
+    <h3>Evidence library</h3>${evidenceLinks(runId, data.evidence)}`;
+  if (!$('report-dialog').open) $('report-dialog').showModal();
+}
 $('show-report').addEventListener('click',()=>showReport(state.runId).catch(error=>notify(error.message,true)));$('close-report').addEventListener('click',()=>$('report-dialog').close());$('report-dialog').addEventListener('click',event=>{if(event.target===$('report-dialog')){const rect=event.target.getBoundingClientRect();if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)event.target.close();}});
 async function initialize(){renderAgents(null);try{const data=await api('/api/projects');state.projects=data.projects;state.defaults=data.defaults;state.inherited=data.inherited_secrets;const saved=localStorage.getItem('qa-project');selectProject(state.projects.some(p=>p.id===saved)?saved:state.projects[0]?.id);const runs=await loadRuns();if(runs.current_run_id||runs.runs[0])await selectRun(runs.current_run_id||runs.runs[0].run_id);if(location.pathname==='/browser-workspace')showView('setup');if(!state.projects.length)notify('Create a project to connect your target and start a new run.');}catch(error){notify(error.message,true);}}
 initialize();

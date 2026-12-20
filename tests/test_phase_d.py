@@ -228,6 +228,9 @@ def test_independent_api_db_source_replay_and_cleanup(tmp_path, monkeypatch, kin
             assert diagnosis["replay"][0]["outcome"] == "REPRODUCED"
             assert diagnosis["source"]["version"] == version["version"]
             assert report["source_verified"]
+            matched = [finding for finding in report["bug_candidates"] if finding["root_cause_status"] == "LIKELY"]
+            assert matched and all(finding["evidence_level"] == "LIKELY_SOURCE_LOCATION"
+                                   and finding["independent_cause"] == "NOT_ESTABLISHED" for finding in matched)
             assert (folder / "replay_actions.jsonl").is_file()
             ledger = json.loads((folder / "resource_tracking.json").read_text())
             assert ledger["authorized_business_attempts"] == 1 and len(ledger["owned_ids"]) == 1

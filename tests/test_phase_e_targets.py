@@ -56,6 +56,9 @@ def test_booking_browser_api_postgres_and_scoped_cleanup(tmp_path, monkeypatch):
                       for action, label, key in [*actions, ("check", "", "")])
     try:
         with booking(engine) as (url, profile, read):
+            profile["checks"].append({"id": "db-booking-count", "layer": "database",
+                "row_count": True, "run_marker": True, "table": profile["checks"][-1]["table"],
+                "key_column": "marker", "expected": "one", "depends_on": ["booked"]})
             reviewed = plan(url, steps, data={"marker": marker})
             job = PublicJob.model_validate({"trial": "booking-local", "mode": "fixed", "fixed": script,
                                             "launch": {"approved": True, "plan": reviewed.model_dump(),
@@ -63,7 +66,7 @@ def test_booking_browser_api_postgres_and_scoped_cleanup(tmp_path, monkeypatch):
             result, _ = run_public_job(job, cfg.model_copy(update={"runs_dir": tmp_path / "runs"}),
                                        tmp_path / "booking-attempt.json")
             assert {a["rule_id"]: a["outcome"] for a in result["assertions"]} == dict.fromkeys(
-                ["availability", "review", "booked", "api-day", "db-day"], "PASS")
+                ["availability", "review", "booked", "api-day", "db-day", "db-booking-count"], "PASS")
             assert result["cleanup"]["application_data"]["removal_verified"]
             assert not read(result["run_id"]) and read("unrelated")
     finally:

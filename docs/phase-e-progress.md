@@ -1,5 +1,9 @@
 # Phase E progress
 
+> The [evaluation scope decision](../chatprompt/evaluation-scope-decision.md) replaces the earlier portal and 450-slot gates discussed below. The measurements and attempt records retain their original context.
+
+See the [current release readiness](../chatprompt/evaluation-release-progress.md) and [version-two runbook](evaluation-release-v2.md) for the prepared cohorts, live diagnosis evidence, and gates that still need external verification.
+
 Phase E is in progress. The dashboard acceptance paths and the readiness correction have development evidence. The independent final benchmark, second-laptop reproduction and submission remain open.
 
 ## Implemented and verified

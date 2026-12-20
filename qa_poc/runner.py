@@ -1,10 +1,14 @@
 """Shared lifecycle for task and browser-only runs."""
 
+from .contracts import ExecutionStatus, IssueCategory, RunIssue
 from .reporting import report
 
 
 class BudgetExpired(RuntimeError):
-    pass
+    def __init__(self, message, *, category=IssueCategory.AGENT_EXECUTION, code="budget_exhausted"):
+        super().__init__(message)
+        self.category = category
+        self.code = code
 
 
 def run_workflow(board, store, make_adapter, execute, *, browser_headless):
@@ -14,18 +18,31 @@ def run_workflow(board, store, make_adapter, execute, *, browser_headless):
     print(f"Browser: {'hidden' if browser_headless else 'visible'}", flush=True)
     adapter = None
     interrupted = False
+    stage = "setup"
     try:
         store.connect()
         adapter = make_adapter()
         adapter.setup()
+        stage = "execution"
         execute(adapter)
+        board.execution_status = ExecutionStatus.FINISHED
     except KeyboardInterrupt:
         interrupted = True
         board.stop_reason = "Interrupted by user; cleanup performed"
+        board.execution_status = ExecutionStatus.CANCELLED
+        board.add_issue(RunIssue(category=IssueCategory.CANCELLATION, stage=stage, code="user_cancelled"),
+                        terminal=True)
     except BudgetExpired as exc:
         board.stop_reason = str(exc)
+        board.execution_status = (ExecutionStatus.CANCELLED if exc.category == IssueCategory.CANCELLATION
+                                  else ExecutionStatus.BLOCKED)
+        board.add_issue(RunIssue(category=exc.category, stage=stage, code=exc.code), terminal=True)
     except Exception as exc:
         board.stop_reason = f"Setup/run blocked: {type(exc).__name__}"
+        board.execution_status = ExecutionStatus.BLOCKED
+        if board.stopping_issue is None:
+            category = IssueCategory.CONFIGURATION_ENVIRONMENT if stage == "setup" else IssueCategory.AGENT_EXECUTION
+            board.add_issue(RunIssue(category=category, stage=stage, code="unhandled_error"), terminal=True)
         store.append("errors.jsonl", {"error_type": type(exc).__name__, "stage": "run",
             "message": str(exc) if type(exc) is ValueError else None})
     finally:
@@ -36,12 +53,18 @@ def run_workflow(board, store, make_adapter, execute, *, browser_headless):
         except Exception as exc:
             board.reservations.clear()
             cleanup.update(outcome="INCONCLUSIVE", error_type=type(exc).__name__)
+            board.add_issue(RunIssue(category=IssueCategory.INSUFFICIENT_EVIDENCE, stage="cleanup",
+                                     code="cleanup_unverified"))
         store.write("cleanup.json", cleanup)
         result = report(board, store, cleanup)
         try:
             store.save()
         except Exception as exc:
             board.stop_reason = f"Setup/run blocked: state persistence failed ({type(exc).__name__})"
+            if not interrupted and board.execution_status != ExecutionStatus.CANCELLED:
+                board.execution_status = ExecutionStatus.BLOCKED
+            board.add_issue(RunIssue(category=IssueCategory.CONFIGURATION_ENVIRONMENT, stage="report",
+                                     code="state_persistence_failed"), terminal=True)
             store.append("errors.jsonl", {"error_type": type(exc).__name__, "stage": "state persistence"})
             result = report(board, store, cleanup)
         finally:

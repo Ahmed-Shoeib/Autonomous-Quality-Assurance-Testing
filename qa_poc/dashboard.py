@@ -28,6 +28,7 @@ from .preflight import verify_deployment
 from .config import ModelBrowserSettings, Settings, model_api_key
 from .dashboard_workflows import BrowserLaunch, SessionReferences, resolve_session_accounts
 from .deep_contracts import VerificationProfile
+from .deep_verification import compile_reviewed_plan
 from .workflow_contracts import ReviewedWorkflow, WorkflowRequest
 from .storage import EVIDENCE_DIRECTORIES
 
@@ -112,6 +113,12 @@ class Project(BaseModel):
             raise ValueError("Set the reviewed browser request to the project target URL")
         if self.browser_plan is not None and self.browser_plan.request != self.browser_request:
             raise PydanticCustomError("browser_plan_mismatch", "The reviewed plan differs from the project inputs.")
+        if self.browser_plan is not None and self.browser_plan.requirements is not None:
+            try:
+                compile_reviewed_plan(self.browser_plan, self.browser_verification)
+            except ValueError:
+                raise PydanticCustomError("invalid_requirement_coverage",
+                                          "The requirement coverage references invalid checks or dependencies.") from None
         return self
 
 
@@ -396,8 +403,12 @@ def create_app(cfg=None, root=None):
     @app.exception_handler(ValidationError)
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request, exc):
-        if any(error["type"] == "browser_plan_mismatch" for error in exc.errors()):
+        types = {error["type"] for error in exc.errors()}
+        if "browser_plan_mismatch" in types:
             return JSONResponse({"detail": "The plan differs from the project inputs. Select Draft plan, import matching inputs, or clear the old plan before saving."},
+                                status_code=422)
+        if "invalid_requirement_coverage" in types:
+            return JSONResponse({"detail": "Check the requirement mappings and dependencies in the reviewed plan."},
                                 status_code=422)
         return JSONResponse({"detail": "Configuration contains invalid values"}, status_code=422)
 

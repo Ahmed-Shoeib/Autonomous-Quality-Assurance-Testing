@@ -70,6 +70,7 @@
                 <label>Match<select data-api-field="match"><option value="equals">Equals</option><option value="contains">Contains</option></select></label>
                 <label>Browser session<input data-api-field="session" placeholder="Public endpoint"><small>For login-protected endpoints, use the named browser session.</small></label>
                 <label>Run after check IDs<input data-api-field="depends_on" placeholder="login"><small>Separate IDs with commas. Add the login check ID for an authenticated endpoint.</small></label>
+                <label>Documented response contract<input data-api-field="response_contract" placeholder='{"media_type":"application/json"}'><small>Optional. Enter a JSON media type contract, or {} for a documented empty body. Set an OpenAPI path below.</small></label>
               </div>
             </details>
             <button type="button" class="button secondary small" data-remove-api>Remove endpoint</button>

@@ -16,7 +16,13 @@
 E1/E2 integrate dashboard entry and reporting. E3 independently defines varied fixtures and private truth. E4 creates comparable baselines and machine-readable runs. E5 runs repeated live experiments and single-agent comparison after a freeze. E6 verifies regression, reliability, and clean setup on a second laptop. E7 assembles the academic submission and demonstration. The [execution plan](phase-e-execution.md) contains each task's ownership, dependencies and measurable acceptance.
 
 
-## Resume from development validation
+## Current upgrade and evaluation work
+
+Use the [updated release readiness table](evaluation-release-progress.md) and [version-two runbook](../docs/evaluation-release-v2.md) for current gates and exact commands. Hosted Phase 4 diagnosis and the normal signed-out browser's denied access are verified. External evaluator receipts, second-laptop reproduction and final measurement remain open.
+
+Read the [approved upgrade plan](../docs/agent-upgrade-plan.md), [scope decision](evaluation-scope-decision.md), [Phase 0 progress](upgrade-phase-0-progress.md), [Phase 1 progress](upgrade-phase-1-progress.md), [Phase 2 progress](upgrade-phase-2-progress.md), [Phase 3 progress](upgrade-phase-3-progress.md), and [Phase 4 progress](upgrade-phase-4-progress.md). The next stage is evaluation integration under the revised scope. Phase 3 delivered read-only row cardinality and a compatible session-store audit. Direct endpoint rejection and a deployed defective-logout test remain unverified. Phase 4 delivered scoped replay prioritization and coverage and issue reporting, with hosted-provider measurement outstanding. The release notes below describe the former campaign. The revised campaign requires a versioned seal and launch procedure.
+
+## Historical resume sequence
 
 1. Read [the latest evidence](../docs/phase-e-progress.md) and [the campaign procedure](../docs/phase-e-benchmark.md). The bundled tasks and synthetic booking are the designated full-stack targets.
 2. Assign the [independent contributor and evaluator work](../docs/phase-e-contributor-assignment.md). Start with the [case review](../docs/phase-e-case-review.md) and the 20 tested, unapproved first-party candidates, including all five bundled-task objectives. Obtain the independently authored deployment, fixture digest, five portal jobs and repeatable clean/seeded resets. The evaluator still needs all private truth and signatures, deployed reset receipts, the 450 approved instances and recorded runner access checks.

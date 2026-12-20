@@ -22,12 +22,22 @@ from phase_c_sites import functional_site
 
 
 @contextmanager
-def shop_fixture(heading):
+def shop_fixture(heading, *, readiness_signals=False):
     class Shop(BaseHTTPRequestHandler):
         def do_GET(self):
             page = ("<!doctype html><title>Inventory</title><h1>Shop</h1><button id='filter'>Show stock</button>"
-                    "<p id='result' role='status'></p><script>document.getElementById('filter').onclick=()=>setTimeout(() => "
-                    "document.getElementById('result').textContent=" + json.dumps(heading) + ", 120);</script>")
+                    "<p id='result' role='status'></p><script>")
+            if readiness_signals:
+                page += """const button=document.getElementById('filter'), result=document.getElementById('result');
+                button.onclick=()=>{button.disabled=true;result.setAttribute('aria-busy','true');
+                    result.textContent='Loading stock';
+                    const terminal=__TERMINAL__;
+                    if (terminal) setTimeout(()=>{result.textContent=terminal;button.disabled=false;
+                        result.setAttribute('aria-busy','false');}, 220);};""".replace("__TERMINAL__", json.dumps(heading))
+            else:
+                page += ("document.getElementById('filter').onclick=()=>setTimeout(() => "
+                         "document.getElementById('result').textContent=" + json.dumps(heading) + ", 120);")
+            page += "</script>"
             data = page.encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")

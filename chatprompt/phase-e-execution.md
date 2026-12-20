@@ -1,5 +1,7 @@
 # Phase E execution plan
 
+> The original E1–E7 plan below is preserved as history. The [upgrade plan](../docs/agent-upgrade-plan.md) and [evaluation scope decision](evaluation-scope-decision.md) supersede its independent-portal and 450-slot gates.
+
 **Status.** Started at the user's request. See [current Phase E progress](../docs/phase-e-progress.md). Phase D reached its checkpoint with the gaps in [the D acceptance record](phase-d-progress.md). The dashboard acceptance paths and readiness pilot have run. The candidate public matrix and sealing tooling are available. Final evaluation still needs private job review, independent preparation and access verification. Confirm availability, deadline and instructor rubric if supplied. Published numerical thresholds remain the agreed engineering targets.
 
 ## E1–E7 work packages

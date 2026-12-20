@@ -16,6 +16,7 @@ from qa_poc.config import Settings
 from qa_poc.experiments import PublicJob, backed_reload, backed_removal, load, run_public_job
 from scripts.phase_e_public_drafts import drafts
 from test_integration import free_app_url
+from test_phase_c import plan, step
 
 
 @pytest.mark.skipif(os.getenv("QA_INTEGRATION") != "1", reason="Requires local Chromium and PostgreSQL")
@@ -60,6 +61,7 @@ def test_bundled_task_candidates_run_through_generic_browser(tmp_path, monkeypat
                 with engine.begin() as db:
                     db.execute(text(f"GRANT USAGE ON SCHEMA {schema} TO {verifier}"))
                     db.execute(text(f"GRANT SELECT ON {schema}.tasks TO {verifier}"))
+                    db.execute(text(f"GRANT SELECT (digest) ON {schema}.sessions TO {verifier}"))
                 for case, launch, fixed in jobs:
                     with engine.begin() as db:
                         db.execute(text("TRUNCATE tasks, sessions, request_logs"))
@@ -70,6 +72,10 @@ def test_bundled_task_candidates_run_through_generic_browser(tmp_path, monkeypat
                                 "VALUES ('user_a', 'Unrelated sentinel', false, 'sentinel')"))
                     assert launch["approved"] is False
                     launch["approved"] = True
+                    if case == "tasks-cross-layer":
+                        launch["verification"]["checks"].append({"id": "db-task-count", "layer": "database",
+                            "row_count": True, "run_marker": True, "schema_name": schema,
+                            "table": "tasks", "key_column": "run_id", "expected": "one", "depends_on": ["created"]})
                     job = PublicJob.model_validate({"trial": case, "mode": "fixed",
                                                    "launch": launch, "fixed": fixed})
                     report, folder = run_public_job(job, cfg, tmp_path / (case + ".json"))
@@ -100,6 +106,7 @@ def test_bundled_task_candidates_run_through_generic_browser(tmp_path, monkeypat
                         assert "No tasks shown." in checks["other_ready"]["actual"]
                 with engine.connect() as db:
                     sentinel = db.execute(text("SELECT id FROM tasks WHERE run_id='sentinel'")).scalar_one()
+                verify_normal_logout(cfg, app_url, schema, engine, tmp_path)
                 with httpx.Client(base_url=app_url, trust_env=False) as client:
                     client.post("/api/login", json={"username": "user_a", "password": cfg.password("user_a")}).raise_for_status()
                     assert client.delete(f"/api/tasks/{sentinel}", headers={"If-Match": '"stale"'}).status_code == 412
@@ -111,3 +118,48 @@ def test_bundled_task_candidates_run_through_generic_browser(tmp_path, monkeypat
         with engine.begin() as db:
             db.execute(text(f"DROP SCHEMA {schema} CASCADE"))
         engine.dispose()
+
+
+def verify_normal_logout(cfg, url, schema, engine, tmp_path):
+    with httpx.Client(base_url=url, trust_env=False) as separate:
+        separate.post("/api/login", json={"username": "user_a", "password": cfg.password("user_a")}).raise_for_status()
+    with engine.connect() as db:
+        initial = set(db.execute(text("SELECT digest FROM sessions")).scalars())
+    workflow = plan(url, [
+        step("logged_in", "Your tasks", ["fill", "submit", "wait"], needs_login=True, session="member"),
+        step("signed_out", "Sign in", ["submit", "wait"], session="member", depends_on=["logged_in"]),
+    ], sessions=["member"])
+    fixed = [{"step": name, "action": action, "label": label, "data_key": data}
+             for name, actions in [
+                 ("logged_in", [("fill", "Username", "username"), ("fill", "Password", "password"),
+                                ("submit", "Sign in", ""), ("wait", "", ""), ("check", "", "")]),
+                 ("signed_out", [("submit", "Sign out", ""), ("wait", "", ""), ("check", "", "")])]
+             for action, label, data in actions]
+    verification = {"database_url_env": "QA_VERIFIER_TASK_DB_URL", "checks": [{
+        "id": "signed-out-access", "layer": "api", "path": "/api/tasks", "session": "member",
+        "status": 401, "status_only": True, "expected": 401, "depends_on": ["signed_out"],
+    }, {
+        "id": "logout-session-store", "layer": "database", "row_count": True, "expected": "zero",
+        "schema_name": schema, "table": "sessions", "key_column": "digest", "depends_on": ["signed_out"],
+        "session_audit": {"session": "member", "login_check": "logged_in", "logout_check": "signed_out",
+                          "storage_key": "sha256", "cookie_name": "qa_session", "cookie_path": "/api/tasks"},
+    }]}
+    job = PublicJob.model_validate({"trial": "task-normal-logout", "mode": "fixed", "fixed": fixed, "launch": {
+        "approved": True, "plan": workflow.model_dump(), "verification": verification,
+        "credentials": {"member": {"username": "QA_BROWSER_TASK_A_USER", "password": "QA_BROWSER_TASK_A_PASSWORD"}},
+    }})
+    report, folder = run_public_job(job, cfg, tmp_path / "normal-logout.json")
+    assert [row["outcome"] for row in report["assertions"]] == ["PASS", "PASS", "PASS", "PASS"]
+    assert report["assertions"][-2]["actual"] == {"status": 401}
+    assert report["assertions"][-1]["actual"] == {"before": "one", "after": "zero", "method": "read_only_session_store",
+                                                "session": "member", "browser_credential_removed": True}
+    assert report["cleanup"]["browser_sessions"]["server_session_revocation"] == "SESSION_STORE_ROW_REMOVED"
+    assert report["cleanup"]["application_data"]["outcome"] == "UNRESOLVED"
+    assert report["cleanup"]["application_data"]["authorized_post_attempts"] == 2
+    persisted = load(folder / "db_evidence/deep_logout-session-store.json")
+    assert persisted["observed"] == report["assertions"][-1]["actual"]
+    with engine.connect() as db:
+        assert set(db.execute(text("SELECT digest FROM sessions")).scalars()) == initial
+    for file in (folder / "report.json", folder / "db_evidence/deep_logout-session-store.json"):
+        content = file.read_text(encoding="utf-8")
+        assert not any(digest in content for digest in initial)

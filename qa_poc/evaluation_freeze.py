@@ -129,7 +129,13 @@ def seal(matrix, review, truth, public, private, repo, cfg):
                    for digest in review.fixture_digests.values())
             or not all(text.strip() for text in review.reset_protocol.values())):
         raise ValueError("Fixture version and independent holdout evidence are required")
-    jobs_dir = public / "jobs"
+    entries = validate_controlled_jobs(matrix, review.trials, truth, public / "jobs", cfg, cases)
+    check_canary(public, review.private_canary)
+    return {"release": review.release, "jobs": entries, "configuration": config_snapshot(cfg),
+            "implementation_digest": code_digest(repo), "locale": review.locale, "chromium": review.chromium}
+
+
+def validate_controlled_jobs(matrix, trials, truth, jobs_dir, cfg, cases, *, version_two=False):
     entries = {}
     case_specs = {case.id: case for target in matrix.targets for case in target.cases}
     full_stack = {target.id for target in matrix.targets if target.full_stack}
@@ -137,7 +143,7 @@ def seal(matrix, review, truth, public, private, repo, cfg):
     launches, signatures, scripts = {}, {}, {}
     observed = set()
     oracles = {row.trial: row for row in truth.trials}
-    metadata = {row.trial: row for row in review.trials}
+    metadata = {row.trial: row for row in trials}
     for path in sorted(jobs_dir.glob("*.json")):
         job = PublicJob.model_validate(load(path))
         trial = metadata.get(job.trial)
@@ -146,12 +152,18 @@ def seal(matrix, review, truth, public, private, repo, cfg):
                 or job.mode != oracle.mode or trial.variant != oracle.variant
                 or cases.get(trial.case) != oracle.application):
             raise ValueError("Public job, private schedule and oracle disagree")
+        if version_two and job.mode == "llm" and job.agent_layout != "specialists":
+            raise ValueError("Controlled live jobs require the reviewed specialist layout")
         plan = job.launch.plan
+        if version_two and plan.requirements is None:
+            raise ValueError("Revised controlled jobs require approved requirement mappings")
         checks = {step.id for step in plan.steps}
         if job.launch.verification:
             checks.update(check.id for check in job.launch.verification.checks)
             if job.launch.verification.source:
                 raise ValueError("Keep reviewed source hints in a separate assisted cohort")
+        if version_two and {key for mapping in plan.requirements for key in mapping.check_ids} != checks:
+            raise ValueError("Approved mappings must cover every controlled assertion")
         if set(oracle.expected) != checks:
             raise ValueError("Private oracle must cover every reviewed check")
         profile = job.launch.verification
@@ -189,17 +201,25 @@ def seal(matrix, review, truth, public, private, repo, cfg):
                 raise ValueError("Use the same fixed script across variants and repetitions")
         entries[job.trial] = hash_file(path)
     required = set(product(cases, VARIANTS, range(1, 4), MODES))
-    if observed != required or set(entries) != set(oracles) or set(entries) != set(metadata) or len(metadata) != len(review.trials):
+    if observed != required or set(entries) != set(oracles) or set(entries) != set(metadata) or len(metadata) != len(trials):
         raise ValueError("Missing or extra trial slots in the frozen campaign")
     if not full_stack <= covered_stack:
         raise ValueError("Each designated full-stack target needs an approved UI/API/DB case")
-    check_canary(public, review.private_canary)
-    return {"release": review.release, "jobs": entries, "configuration": config_snapshot(cfg),
-            "implementation_digest": code_digest(repo), "locale": review.locale, "chromium": review.chromium}
+    return entries
 
 
 def verify_job(seal_path, job_path, repo, cfg):
     frozen = load(seal_path)
+    if frozen.get("policy") == "qa-evaluation-v2":
+        folder = seal_path.parent.resolve()
+        marker_path = folder.parent / "release-v2.json"
+        if not marker_path.is_file():
+            raise ValueError("The reviewed release marker is unavailable")
+        marker = load(marker_path)
+        if (marker.get("policy") != frozen["policy"] or marker.get("release") != frozen["release"]
+                or marker.get("seals", {}).get(folder.name) != hash_file(seal_path)
+                or folder.name != frozen.get("cohort") or job_path.parent.resolve() != folder / "jobs"):
+            raise ValueError("The reviewed release marker or cohort does not match")
     if frozen["implementation_digest"] != code_digest(repo) or frozen["configuration"] != config_snapshot(cfg):
         raise ValueError("Implementation or run configuration differs from the seal")
     if frozen["jobs"].get(job_path.stem) != hash_file(job_path):

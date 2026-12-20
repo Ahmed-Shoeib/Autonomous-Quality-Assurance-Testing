@@ -1,5 +1,7 @@
 # Independent portal and evaluator assignment
 
+> The original portal-preparation assignment below is historical. Under the [approved revision](../chatprompt/evaluation-scope-decision.md), the contributor helps review the documented public target and its approved browser cases. The evaluator still owns controlled variants, truth, signatures, reset receipts, and runner-access verification.
+
 **Owner to be assigned by the team.** The independent contributor should prepare the portal and keep its implementation and variants outside the runner repository. The evaluator lead owns truth and scoring. A second team member should review the public jobs and independently confirm the evaluator boundary. Record names, dates and signoffs once people accept the work.
 
 The twenty first-party candidates, including the five bundled-task jobs, now have clean generic fixed-runner evidence. The independent contributor still owes the separately authored portal deployment, its stable origin and digest, synthetic account aliases, the five reviewed public jobs, the matching clean and seeded states, and a verified reset procedure. The evaluator still owes the private 25-case truth and failure signatures, actual deployment resets and fingerprints, all 450 approved job instances, runtime and pricing records, and the access-isolation signoff under the runner identity. Keep the portal source, defect labels, variant mappings and reset controls evaluator-only.

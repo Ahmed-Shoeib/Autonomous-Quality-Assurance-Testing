@@ -1,5 +1,7 @@
 # Final project completion plan
 
+> Historical A–E completion plan. See the [approved upgrade plan](../docs/agent-upgrade-plan.md) and [evaluation decision](evaluation-scope-decision.md) for current priority and campaign scope.
+
 ## Scope and decisions
 
 The project began as a four-specialist QA team for an authenticated task application. The approved extension is generic functional QA for structurally different controlled websites. A URL and plain-language objective are the entry point for browser testing. The tester supplies reviewable expected outcomes and optional synthetic test data. API, database and source evidence become available with approved connections and configuration. Supported targets must require zero per-target engine code changes. There is no guarantee of universal website coverage.

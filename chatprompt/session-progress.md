@@ -44,6 +44,10 @@ Manual plan corrections were confined to explicit submit permission for Studio's
 
 ## Latest Phase E evidence
 
+The [revised evaluation release record](evaluation-release-progress.md) supersedes readiness statements about the pending hosted diagnosis and former 450-slot packaging. It records live Groq diagnosis, ordinary signed-out access rejection, revised staging and seal verification, and the external inputs still owed.
+
+The evidence below retains its original evaluation context. The [approved scope decision](evaluation-scope-decision.md) supersedes the original portal and trial-count requirements. See [Upgrade Phase 0](upgrade-phase-0-progress.md) for contracts, [Upgrade Phase 1](upgrade-phase-1-progress.md) for readiness and table projections, [Upgrade Phase 2](upgrade-phase-2-progress.md) for independent API execution and response contracts, [Upgrade Phase 3](upgrade-phase-3-progress.md) for cardinality and the remaining logout evidence gaps, and [Upgrade Phase 4](upgrade-phase-4-progress.md) for diagnosis and report verification.
+
 See [development progress](../docs/phase-e-progress.md), the [benchmark procedure](../docs/phase-e-benchmark.md) and the [evidence pack draft](../docs/phase-e-evidence-pack.md). The older pilot, readiness pilot and live runs are local ignored artifacts. Transfer reviewed evidence separately from source and keep the evaluator inputs inaccessible to the runner. Phase E remains open.
 
 The follow-up to published baseline `c41a008` audited the 25 cases, verified 15 clean first-party drafts, tightened package parity and evidence scoring, and passed 81 integration-enabled tests. See the [case review](../docs/phase-e-case-review.md), [contributor assignment](../docs/phase-e-contributor-assignment.md), [runbook](../docs/phase-e-launch-runbook.md), and [pilot-based estimate](../docs/phase-e-resource-estimate.md). The final seal and campaign remain on hold.

@@ -73,6 +73,8 @@ def test_native_form_success_failure_dependency_and_stale_recovery(tmp_path):
         chooser = Script([action("stale", "Reserve a book"), *actions, action("reload"), action("check")])
         report, folder = run_reviewed_workflow(config(tmp_path), workflow, chooser=chooser)
         assert [x["outcome"] for x in report["assertions"]] == ["PASS", "FAIL", "BLOCKED"]
+        assert report["execution_status"] == "FINISHED"
+        assert report["objective_outcome"] == "UNMAPPED"
         assert report["cleanup"]["outcome"] == "PASS"
         assert report["cleanup"]["browser_sessions"]["outcome"] == "PASS"
         assert report["cleanup"]["application_data"] == {"outcome": "RETENTION_INTENDED",

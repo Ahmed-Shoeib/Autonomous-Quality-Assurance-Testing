@@ -155,7 +155,7 @@ def task_verification(case):
     return profile
 
 
-def drafts(matrix, urls, booking_profile, task_schema="public"):
+def drafts(matrix, urls, booking_profile, task_schema="public", *, upgrade_coverage=False):
     definitions = {**library(), **shopping(), **booking()}
     if urls.get("tasks"):
         definitions.update(task_cases())
@@ -183,6 +183,12 @@ def drafts(matrix, urls, booking_profile, task_schema="public"):
             launch["credentials"] = LIBRARY_ACCOUNT
         if key == "booking-cross-layer-cleanup":
             launch["verification"] = booking_profile
+        if upgrade_coverage:
+            requirements = [{"id": row["id"], "outcome_index": index, "check_ids": [row["id"]]}
+                            for index, row in enumerate(plan)]
+            requirements[-1]["check_ids"].extend(
+                check["id"] for check in (launch.get("verification") or {}).get("checks", []))
+            launch["plan"]["requirements"] = requirements
         script = [action for group in fixed for action in group]
         validated = PublicJob.model_validate({"trial": "draft", "mode": "fixed", "launch": launch, "fixed": script})
         result = validated.launch.model_dump(mode="json")
@@ -197,12 +203,15 @@ def main():
         parser.add_argument(f"--{target}-url")
     parser.add_argument("--booking-profile", type=Path)
     parser.add_argument("--task-schema", default="public")
+    parser.add_argument("--upgrade-coverage", action="store_true",
+                        help="Map browser and configured deep checks for version-two candidate review")
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     urls = {key: getattr(args, key + "_url") for key in ("tasks", "library", "shopping", "booking")}
     if not any(urls.values()) or bool(urls["booking"]) != bool(args.booking_profile):
         parser.error("Supply at least one target URL and a public profile with the booking URL")
-    items = list(drafts(load(args.matrix), urls, load(args.booking_profile) if args.booking_profile else None, args.task_schema))
+    items = list(drafts(load(args.matrix), urls, load(args.booking_profile) if args.booking_profile else None,
+                        args.task_schema, upgrade_coverage=args.upgrade_coverage))
     args.output.mkdir(parents=True)
     for case, launch, script in items:
         write(args.output / (case + ".json"), {"launch": launch, "fixed_review_only": script})

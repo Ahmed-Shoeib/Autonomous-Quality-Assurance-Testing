@@ -1,5 +1,7 @@
 # Phase E case and reset review
 
+> The independently prepared portal cases below are historical. The [approved scope decision](../chatprompt/evaluation-scope-decision.md) keeps the 20 controlled objectives and introduces a separate public cohort.
+
 The final matrix has 25 objectives. Twenty have public job candidates exercised through the generic fixed runner against clean first-party fixtures. The five independent-portal objectives still need contributor-authored jobs. All candidates require approval against the actual deployed origin, reset state and private evaluator inputs. The legacy task reference and historical pilot remain separate cohorts.
 
 | Case | Generic runner evidence or candidate | Final review and reset check |

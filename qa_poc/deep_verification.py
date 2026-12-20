@@ -1,7 +1,8 @@
 """Deterministic checks and ownership-verified cleanup for reviewed test targets."""
-import json
+import hashlib
 import os
 import re
+import time
 from urllib.parse import urlsplit
 
 import httpx
@@ -10,13 +11,46 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 from playwright.sync_api import Error as BrowserError
 
-from .contracts import AssertionSpec, Capability, TestPlan
-from .deep_contracts import ApiCheck, DatabaseCheck
+from .api_contract import (ApiEvidenceUnavailable, HttpObservation, documented_response, project_shape,
+                           response_violation)
+from .contracts import AssertionSpec, Capability, Contract, IssueCategory, RunIssue, SpecialistDecisionTrace, TestPlan
+from .deep_contracts import ApiCheck, CheckId, DatabaseCheck
 from .evaluators import EvidenceUnavailable, matches, save_evidence, value_at
+from .runner import BudgetExpired
 from .schemas import Check, Outcome
 from .source_verification import SourceVerifier
 
 RESOURCE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+class ApiEvidenceChoice(Contract):
+    read_id: CheckId
+
+
+class DiagnosisChoice(Contract):
+    check_id: CheckId
+
+
+def authentication_prerequisites(workflow, plan, profile):
+    """Find reviewed login dependencies in the exact session of each API check."""
+    dependencies = {spec.rule_id: spec.depends_on for spec in plan.assertions}
+    result = {}
+    for check in profile.checks:
+        if not isinstance(check, ApiCheck):
+            continue
+        session = check.session or profile.api_session
+        if not session:
+            continue
+        pending = list(check.depends_on)
+        reached = set()
+        while pending:
+            key = pending.pop()
+            if key not in reached:
+                reached.add(key)
+                pending.extend(dependencies[key])
+        result[check.id] = [step.id for step in workflow.steps
+                           if step.id in reached and step.session == session and step.needs_login]
+    return result
 
 
 def extend_plan(plan, profile):
@@ -32,12 +66,30 @@ def extend_plan(plan, profile):
     return result
 
 
+def compile_reviewed_plan(workflow, profile=None):
+    """Validate coverage against the combined approved check catalog."""
+    plan = workflow.assertion_plan()
+    if profile is not None:
+        plan = extend_plan(plan, profile)
+        steps = {step.id: step for step in workflow.steps}
+        for check in profile.checks:
+            audit = check.session_audit if isinstance(check, DatabaseCheck) else None
+            if audit is None:
+                continue
+            login, logout = steps.get(audit.login_check), steps.get(audit.logout_check)
+            if (login is None or logout is None or login.session != audit.session or logout.session != audit.session
+                    or not login.needs_login or logout.needs_login or "submit" not in logout.actions
+                    or login.id not in logout.depends_on):
+                raise ValueError("Session audit needs a reviewed login and dependent logout submission in the same session")
+    return TestPlan(objective=plan.objective, assertions=plan.assertions, requirements=workflow.requirements)
+
+
 def read_connections(profile):
     return tuple(os.getenv(name, "") if name else "" for name in (profile.api_token_env, profile.database_url_env))
 
 
 class Support:
-    def __init__(self, browser, profile, token, db_url):
+    def __init__(self, browser, profile, token, db_url, *, auth=None, select_evidence=None):
         self.browser = browser
         self.profile = profile
         self.board, self.store = browser.board, browser.store
@@ -49,6 +101,12 @@ class Support:
         self.source = None
         self.token = token
         self.db_url = db_url
+        self.auth = auth or {}
+        self.select_evidence = select_evidence
+        self.guard_reads = False
+        self.openapi = {}
+        self.session_audits = {}
+        self.audit_checks = [check for check in profile.checks if isinstance(check, DatabaseCheck) and check.session_audit]
 
     def setup(self):
         profile, board = self.profile, self.board
@@ -98,25 +156,112 @@ class Support:
         value = "; ".join(f'{cookie["name"]}={cookie["value"]}' for cookie in cookies)
         return {"Cookie": value}
 
-    def read_http(self, path, *, session=None, read_body=True, **kwargs):
+    def guard_request(self):
+        self.browser.check_stop()
+        budgets = self.board.budgets
+        if budgets["actions"] + budgets.get("api_requests", 0) >= self.browser.config.max_actions:
+            raise BudgetExpired("Run action budget exhausted before API request", code="action_budget_exhausted")
+
+    def fetch(self, path, *, session=None, read_body=True, **kwargs):
         if self.client is None:
             raise EvidenceUnavailable("API capability unavailable")
         try:
-            with self.client.stream("GET", path, headers=self.session_headers(path, session), **kwargs) as response:
-                if not read_body:
-                    return response.status_code, None, response.headers.get("etag")
-                raw = bytearray()
-                for part in response.iter_bytes():
-                    raw.extend(part)
-                    if len(raw) > 262144:
-                        raise EvidenceUnavailable("API response exceeds evidence limit")
-                try:
-                    value = json.loads(raw)
-                except (ValueError, UnicodeError):
-                    value = None
-                return response.status_code, value, response.headers.get("etag")
+            if self.guard_reads:
+                self.guard_request()
+            headers = self.session_headers(path, session)
+            if self.guard_reads:
+                self.guard_request()
+                kwargs["timeout"] = max(0.001, min(4, self.browser.deadline - time.monotonic()))
+                budgets = self.board.budgets
+                budgets["api_requests"] = budgets.get("api_requests", 0) + 1
+            with self.client.stream("GET", path, headers=headers, **kwargs) as response:
+                raw = bytearray() if read_body else None
+                if read_body:
+                    for part in response.iter_bytes():
+                        if self.guard_reads:
+                            self.browser.check_stop()
+                        raw.extend(part)
+                        if len(raw) > 262144:
+                            raise ApiEvidenceUnavailable("response_size_limit")
+                if self.guard_reads:
+                    self.browser.check_stop()
+                return HttpObservation.from_bytes(response.status_code, response.headers.get("content-type", ""),
+                                                  raw, response.headers.get("etag"))
+        except httpx.HTTPError:
+            if self.guard_reads:
+                self.browser.check_stop()
+            raise
         finally:
             self.client.cookies.clear()
+
+    def read_http(self, path, **kwargs):
+        response = self.fetch(path, **kwargs)
+        return response.status, response.body, response.etag
+
+    def api_block(self, check):
+        session = check.session or self.profile.api_session
+        if session is None:
+            return None
+        prerequisites = self.auth.get(check.id, [])
+        if not prerequisites or any(
+            key not in self.board.assertions or self.board.assertions[key].outcome != Outcome.PASS
+            for key in prerequisites
+        ):
+            return {"code": "authentication_prerequisite_not_passed", "session": session,
+                    "authentication_checks": prerequisites}
+        if session not in self.browser.sessions:
+            return {"code": "named_session_unavailable", "session": session}
+        return None
+
+    def schema_document(self, session):
+        if session not in self.openapi:
+            response = self.fetch(self.profile.openapi_path, session=session)
+            if response.status != 200 or response.body_state != "json" or not isinstance(response.body, dict):
+                raise ApiEvidenceUnavailable("openapi_document_unavailable", document_response=response.metadata())
+            self.openapi[session] = response.body
+        return self.openapi[session]
+
+    def observe_api(self, check):
+        path = check.path.replace("{id}", str(self.entity_key())) if check.item else check.path
+        documented = None
+        if self.profile.openapi_path:
+            document = self.schema_document(check.session or self.profile.api_session)
+            if check.response_contract is not None:
+                documented = documented_response(document, check)
+            elif not isinstance(value_at(document, ["paths", check.path, "get"]), dict):
+                raise ApiEvidenceUnavailable("undocumented_get")
+        response = self.fetch(path, session=check.session,
+                              read_body=check.response_contract is not None or not check.status_only)
+        actual = response.metadata()
+        expected = {"status": check.status}
+        if not check.status_only:
+            expected["value"] = check.expected
+        if documented is not None:
+            actual["documented"] = documented
+            schema = documented["schema"]
+            if (schema is not None and response.status == check.status and response.body_state == "json"
+                    and response.media_type == check.response_contract.media_type):
+                actual["shape"] = project_shape(response.body, schema)
+        violation = response_violation(check, actual)
+        if violation:
+            if documented is None:
+                return False, {"status": response.status}, expected
+            actual["violation"] = violation
+            return False, actual, expected
+        if check.status_only:
+            return True, actual if documented is not None else {"status": response.status}, expected
+        if response.body_state != "json":
+            raise ApiEvidenceUnavailable(response.body_state, response=actual)
+        try:
+            value = value_at(response.body, check.field)
+        except EvidenceUnavailable as exc:
+            if documented is None:
+                raise ApiEvidenceUnavailable("configured_field_missing", response=actual, field=check.field) from exc
+            actual["value_state"] = "missing"
+            actual["violation"] = {"code": "configured_field_missing", "path": check.field}
+            return False, actual, expected
+        actual = {**actual, "value": value} if documented is not None else {"status": response.status, "value": value}
+        return matches(check.expected, value, check.match), actual, expected
 
     def note_post(self, url):
         policy = self.profile.resources
@@ -157,27 +302,19 @@ class Support:
 
     def observe(self, check):
         if isinstance(check, ApiCheck):
-            path = check.path.replace("{id}", str(self.entity_key())) if check.item else check.path
-            if self.profile.openapi_path:
-                status, schema = self.get_json(self.profile.openapi_path)
-                if status != 200 or not isinstance(value_at(schema, ["paths", check.path, "get"]), dict):
-                    raise EvidenceUnavailable("GET operation is missing in the reviewed API schema")
-            status, body = self.get_json(path, session=check.session, read_body=not check.status_only)
-            if check.status_only:
-                return status == check.status, {"status": status}, {"status": check.status}
-            if status != check.status:
-                return False, {"status": status}, {"status": check.status, "value": check.expected}
-            value = value_at(body, check.field)
-            return (matches(check.expected, value, check.match),
-                    {"status": status, "value": value}, {"status": check.status, "value": check.expected})
-
-        key = self.entity_key() if check.key is None else check.key
-        # Identifiers are validated at profile loading. Values are always bound.
-        statement = text(f'SELECT "{check.column}" FROM "{check.schema_name}"."{check.table}" '
-                         f'WHERE "{check.key_column}" = :key LIMIT 2')
-        with self.engine.connect() as connection:
-            self.readonly(connection)
-            rows = connection.execute(statement, {"key": key}).fetchall()
+            return self.observe_api(check)
+        if check.session_audit:
+            evidence = self.session_audits.get(check.id, {})
+            if "after" not in evidence:
+                raise ApiEvidenceUnavailable(evidence.get("code", "session_audit_incomplete"), audit=evidence)
+            return evidence["after"] == check.expected, evidence, check.expected
+        key = self.marker if check.run_marker else check.key if check.key is not None else self.entity_key()
+        if check.run_marker and not self.business_submissions:
+            raise EvidenceUnavailable("Run-marker verification requires an observed business submission")
+        rows = self.database_rows(check, key)
+        if check.row_count:
+            actual = self.cardinality(rows)
+            return actual == check.expected, actual, check.expected
         if len(rows) != 1:
             raise EvidenceUnavailable("Database selector did not identify exactly one row")
         value = rows[0][0]
@@ -185,51 +322,197 @@ class Support:
             value = str(value)
         return matches(check.expected, value, check.match), value, check.expected
 
-    def checks_and_diagnosis(self, browser_replay):
+    @staticmethod
+    def cardinality(rows):
+        return ("zero", "one", "multiple")[len(rows)]
+
+    def database_rows(self, check, key):
+        self.browser.check_stop()
+        # Identifiers are validated at profile loading. Values are always bound.
+        projection = "1" if check.row_count else f'"{check.column}"'
+        statement = text(f'SELECT {projection} FROM "{check.schema_name}"."{check.table}" '
+                         f'WHERE "{check.key_column}" = :key LIMIT 2')
+        with self.engine.connect() as connection:
+            self.readonly(connection)
+            remaining_ms = max(1, int(min(3000, (self.browser.deadline - time.monotonic()) * 1000)))
+            self.browser.check_stop()
+            connection.execute(text("SELECT set_config('statement_timeout', :timeout, true)"),
+                               {"timeout": f"{remaining_ms}ms"})
+            rows = connection.execute(statement, {"key": key}).fetchall()
+        self.browser.check_stop()
+        return rows
+
+    def audit_cookie(self, audit):
+        url = str(self.browser.target.url)
+        parsed = urlsplit(url)
+        cookies = self.browser.sessions[audit.session].context.cookies(
+            [f"{parsed.scheme}://{parsed.netloc}{audit.cookie_path}"])
+        return [cookie["value"] for cookie in cookies if cookie["name"] == audit.cookie_name]
+
+    def begin_session_audits(self, step):
+        keys = {}
+        for check in self.audit_checks:
+            audit = check.session_audit
+            if audit.logout_check != step.id or Capability.DATABASE not in self.board.capabilities:
+                continue
+            evidence = {"session": audit.session, "method": "read_only_session_store"}
+            self.session_audits[check.id] = evidence
+            try:
+                values = self.audit_cookie(audit)
+                if len(values) != 1 or not values[0]:
+                    evidence["code"] = "unique_pre_logout_cookie_unavailable"
+                    continue
+                # Compute the deployed store's lookup key. Never make an authenticated
+                # request with the prior cookie or add either value to evidence.
+                key = hashlib.sha256(values[0].encode()).hexdigest()
+                evidence["before"] = self.cardinality(self.database_rows(check, key))
+                if evidence["before"] == "one":
+                    keys[check.id] = key
+                else:
+                    evidence["code"] = "pre_logout_row_not_unique"
+            except (BrowserError, KeyError, SQLAlchemyError, EvidenceUnavailable):
+                evidence["code"] = "pre_logout_audit_unavailable"
+        return keys
+
+    def finish_session_audits(self, step, keys):
+        for check in self.audit_checks:
+            if check.id not in keys:
+                continue
+            evidence = self.session_audits[check.id]
+            if step.id not in self.board.assertions or self.board.assertions[step.id].outcome != Outcome.PASS:
+                evidence["code"] = "logout_check_not_passed"
+                continue
+            try:
+                evidence["browser_credential_removed"] = not self.audit_cookie(check.session_audit)
+                evidence["after"] = self.cardinality(self.database_rows(check, keys[check.id]))
+            except (BrowserError, KeyError, SQLAlchemyError, EvidenceUnavailable):
+                evidence["code"] = "post_logout_audit_unavailable"
+
+    def server_session_audit_status(self):
+        if not self.audit_checks:
+            return None
+        outcomes = [self.board.assertions[check.id].outcome if check.id in self.board.assertions else None
+                    for check in self.audit_checks]
+        if Outcome.FAIL in outcomes:
+            return "SESSION_STORE_ROW_RETAINED"
+        if all(outcome == Outcome.PASS for outcome in outcomes):
+            return "SESSION_STORE_ROW_REMOVED"
+        return "NOT_VERIFIED"
+
+    def checks_and_diagnosis(self, browser_replay, *, browser_replayable=None, select_replay=None):
+        self.guard_reads = True
         try:
-            self.discover()
-        except (httpx.HTTPError, EvidenceUnavailable) as exc:
-            save_evidence(self.board, self.store, "api_evidence", "resource_lookup",
-                          {"outcome": "UNRESOLVED", "error_type": type(exc).__name__})
+            self._checks_and_diagnosis(browser_replay, browser_replayable, select_replay)
+        finally:
+            self.guard_reads = False
+
+    def _checks_and_diagnosis(self, browser_replay, browser_replayable, select_replay):
+        if browser_replay is not None:
+            try:
+                self.discover()
+            except (httpx.HTTPError, EvidenceUnavailable) as exc:
+                save_evidence(self.board, self.store, "api_evidence", "resource_lookup",
+                              {"outcome": "UNRESOLVED", "error_type": type(exc).__name__})
         check_by_id = {check.id: check for check in self.profile.checks}
         for check in self.profile.checks:
             self.browser.check_stop()
-            self.execute_check(check)
-        if not self.profile.replay_failures:
+            if browser_replay is not None or isinstance(check, ApiCheck):
+                self.execute_check(check)
+        if browser_replay is not None:
+            self.optional_reads()
+        if browser_replay is None or not self.profile.replay_failures:
             return
-        for rule in tuple(self.board.failures)[:3]:
+        rules = tuple(self.board.failures)
+        if self.profile.prioritize_replay and browser_replayable is not None:
+            eligible = [rule for rule in rules if not (
+                self.repeat_block(check_by_id[rule]) if rule in check_by_id else browser_replayable(rule))]
+            if self.board.budgets["actions"] + self.board.budgets.get("api_requests", 0) >= self.browser.config.max_actions:
+                eligible = []
+            rules = self.prioritize_diagnosis(eligible[:12], select_replay)
+        for rule in rules[:3]:
             self.browser.check_stop()
             check = check_by_id.get(rule)
             attempt = self.repeat_check(check) if check else browser_replay(rule)
             self.diagnose(rule, attempt)
 
+    def prioritize_diagnosis(self, candidates, select_replay):
+        if not candidates:
+            return candidates
+        requested = call_id = None
+        selected = candidates[0]
+        if len(candidates) > 1 and select_replay is not None:
+            self.browser.check_stop()
+            options = [{"check_id": rule, "layer": self.board.assertions[rule].workflow_id,
+                        "reviewed_source_hint": bool(self.profile.source and rule in self.profile.source.hints)}
+                       for rule in candidates]
+            try:
+                requested, call_id = select_replay(self.browser, options)
+            except BudgetExpired as exc:
+                if exc.code != "model_budget_exhausted":
+                    raise
+            if requested in candidates:
+                selected = requested
+            self.store.record_decision(SpecialistDecisionTrace(
+                role="diagnosis", check_id=selected, action_id="prioritize_replay", source="model",
+                allowed_operations=candidates, requested_operation=requested,
+                selected_operation=requested if requested in candidates else None,
+                provider_call_id=call_id, evidence_refs=self.board.assertions[selected].evidence_refs))
+        if requested not in candidates:
+            self.store.record_decision(SpecialistDecisionTrace(
+                role="diagnosis", check_id=selected, action_id="order_replay", source="deterministic",
+                allowed_operations=candidates, selected_operation=selected,
+                evidence_refs=self.board.assertions[selected].evidence_refs))
+        return [selected, *(rule for rule in candidates if rule != selected)]
+
     def log_check(self, check, result, ref, *, ok):
         role = "api_explorer" if isinstance(check, ApiCheck) else "auth_db_explorer"
-        event = {"proposal": {"agent": role, "goal_id": check.id, "tool": f"verify_{check.layer}",
+        operation = f"verify_{check.layer}"
+        action_id = f"deep_{check.id}"
+        self.store.record_decision(SpecialistDecisionTrace(
+            role=role, check_id=check.id, action_id=action_id, source="deterministic",
+            allowed_operations=[operation], selected_operation=operation, evidence_refs=[ref]))
+        event = {"proposal": {"agent": role, "goal_id": check.id, "tool": operation,
                               "arguments": {"rule_id": check.id}},
-            "result": {"action_id": f"deep_{check.id}", "ok": ok, "evidence_refs": [ref],
+                 "result": {"action_id": action_id, "ok": ok, "evidence_refs": [ref],
                             "observation": {"outcome": result.value}},
                  "tool_call_id": None}
         self.browser.record_tool_event(event)
 
     def execute_check(self, check):
         board = self.board
+        if isinstance(check, ApiCheck) and (blocked := self.api_block(check)):
+            action_id = f"deep_{check.id}"
+            ref = save_evidence(board, self.store, "api_evidence", action_id, {"blocked": blocked})
+            board.assertions[check.id] = Check(rule_id=check.id, workflow_id=check.layer,
+                outcome=Outcome.BLOCKED, expected=check.expected, actual=blocked,
+                action_id=action_id, evidence_refs=[ref])
+            board.add_issue(RunIssue(category=IssueCategory.INSUFFICIENT_EVIDENCE, stage="api",
+                                     code=blocked["code"], check_id=check.id, evidence_refs=[ref]))
+            return
         if board.unmet_dependencies(check.id):
             return
         if Capability(check.layer) not in board.capabilities:
             board.assertions[check.id] = Check(rule_id=check.id, workflow_id=check.layer,
                 outcome=Outcome.BLOCKED, expected=check.expected, actual={"reason": "Capability unavailable"})
+            board.add_issue(RunIssue(category=IssueCategory.CONFIGURATION_ENVIRONMENT, stage=check.layer,
+                                     code="capability_unavailable", check_id=check.id))
             return
         action_id = f"deep_{check.id}"
         category = "api_evidence" if isinstance(check, ApiCheck) else "db_evidence"
         try:
             passed, actual, expected = self.observe(check)
         except (EvidenceUnavailable, httpx.HTTPError, SQLAlchemyError) as exc:
-            reason = str(exc) if isinstance(exc, EvidenceUnavailable) else type(exc).__name__
-            ref = save_evidence(board, self.store, category, action_id, {"reason": reason})
+            details = self.unavailable(exc)
+            ref = save_evidence(board, self.store, category, action_id, details)
             board.assertions[check.id] = Check(rule_id=check.id, workflow_id=check.layer,
-                outcome=Outcome.INCONCLUSIVE, expected=check.expected, actual={"reason": reason},
+                outcome=Outcome.INCONCLUSIVE, expected=board.assertion_spec(check.id).expected, actual=details,
                 action_id=action_id, evidence_refs=[ref])
+            reason_code = details.get("code", "required_evidence_unavailable")
+            category_issue = IssueCategory.CONFIGURATION_ENVIRONMENT if reason_code in {
+                "transport_timeout", "transport_failure", "openapi_document_unavailable"} or isinstance(
+                    exc, SQLAlchemyError) else IssueCategory.INSUFFICIENT_EVIDENCE
+            board.add_issue(RunIssue(category=category_issue, stage=check.layer, code=reason_code,
+                                     check_id=check.id, evidence_refs=[ref]))
             self.log_check(check, Outcome.INCONCLUSIVE, ref, ok=False)
             return
         evidence = {"expected": expected, "observed": actual, "match": check.match}
@@ -242,10 +525,73 @@ class Support:
         result = board.record_assertion(check.id, passed, expected, actual, [ref], action_id)
         self.log_check(check, result.outcome, ref, ok=True)
 
-    def repeat_check(self, check):
+    @staticmethod
+    def unavailable(exc):
+        if isinstance(exc, ApiEvidenceUnavailable):
+            return {"reason": str(exc), **exc.details}
+        if isinstance(exc, httpx.HTTPError):
+            code = "transport_timeout" if isinstance(exc, httpx.TimeoutException) else "transport_failure"
+            return {"reason": code, "code": code, "error_type": type(exc).__name__}
+        return {"reason": str(exc) if isinstance(exc, EvidenceUnavailable) else type(exc).__name__}
+
+    def optional_reads(self):
+        for trigger in dict.fromkeys(read.after_check for read in self.profile.optional_api_reads):
+            check = self.board.assertions.get(trigger)
+            if check is None or check.outcome not in {Outcome.FAIL, Outcome.INCONCLUSIVE}:
+                continue
+            config = next(item for item in self.profile.checks if item.id == trigger)
+            candidates = [read for read in self.profile.optional_api_reads if read.after_check == trigger]
+            ids = [read.id for read in candidates]
+            action_id = f"optional_{trigger}"
+            selected = requested = call_id = None
+            source = "deterministic"
+            details = {}
+            refs = list(check.evidence_refs)
+            try:
+                self.guard_request()
+                if len(ids) == 1:
+                    selected = ids[0]
+                elif self.select_evidence is not None:
+                    source = "model"
+                    actual = check.actual if isinstance(check.actual, dict) else {}
+                    code = actual.get("code") or actual.get("violation", {}).get("code")
+                    if code is None:
+                        code = "unexpected_status" if actual.get("status") != config.status else "value_mismatch"
+                    requested, call_id = self.select_evidence(self.browser, trigger, code, candidates)
+                    if requested in ids:
+                        selected = requested
+                if selected is not None:
+                    option = next(read for read in candidates if read.id == selected)
+                    response = self.fetch(option.path, session=config.session, read_body=False)
+                    details = {"method": "GET", "path": option.path, "observed": response.metadata()}
+                else:
+                    details = {"reason": "no_approved_selection"}
+            except BudgetExpired as exc:
+                if exc.code != "model_budget_exhausted":
+                    raise
+                details = {"reason": exc.code}
+            except (EvidenceUnavailable, httpx.HTTPError) as exc:
+                details = self.unavailable(exc)
+            finally:
+                if details:
+                    refs.append(save_evidence(self.board, self.store, "api_evidence", action_id, details))
+                self.store.record_decision(SpecialistDecisionTrace(
+                    role="api_explorer", check_id=trigger, action_id=action_id, source=source,
+                    allowed_operations=ids, requested_operation=requested, selected_operation=selected,
+                    provider_call_id=call_id, evidence_refs=refs))
+
+    def repeat_block(self, check):
+        if isinstance(check, DatabaseCheck) and check.session_audit:
+            return "A session-store snapshot requires a fresh authorized logout workflow"
         if isinstance(check, ApiCheck) and (check.session or self.profile.api_session):
+            return "This check requires its authenticated browser session"
+        return None
+
+    def repeat_check(self, check):
+        reason = self.repeat_block(check)
+        if reason:
             return {"outcome": "INCONCLUSIVE", "starting_state": "Fresh read required", "steps": [],
-                    "reason": "This check requires its authenticated browser session"}
+                    "reason": reason}
         try:
             if isinstance(check, ApiCheck):
                 self.client.cookies.clear()
@@ -280,6 +626,10 @@ class Support:
             except (EvidenceUnavailable, OSError, ValueError, httpx.HTTPError):
                 diagnosis["explanation"] = "Matching source evidence was unavailable."
         self.board.diagnoses[rule] = diagnosis
+        self.store.record_decision(SpecialistDecisionTrace(
+            role="diagnosis", check_id=rule, action_id=f"replay_{rule}", source="deterministic",
+            allowed_operations=["verify_reproduction"], selected_operation="verify_reproduction",
+            evidence_refs=diagnosis["evidence_refs"]))
 
     def cleanup(self, result):
         try:

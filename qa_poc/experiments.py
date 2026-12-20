@@ -17,7 +17,7 @@ from pydantic import Field, JsonValue, model_validator
 from .browser_workflow import retry_settings, run_reviewed_workflow
 from .config import ModelBrowserSettings
 from .dashboard_workflows import BrowserLaunch
-from .evaluators import matches, observation_ready
+from .evaluators import browser_value, matches, observation_ready
 from .workflow_contracts import ActionName, BrowserAction, Contract
 
 OpaqueId = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,80}$")]
@@ -39,9 +39,13 @@ class PublicJob(Contract):
     launch: BrowserLaunch
     seed: int = 7
     fixed: list[FixedAction] = Field(default_factory=list, max_length=60)
+    agent_layout: Literal["specialists", "single"] | None = Field(default=None, exclude_if=lambda value: value is None)
+    evaluation_policy: Literal["qa-evaluation-v2"] | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def validate_script(self):
+        if self.agent_layout and self.mode != "llm":
+            raise ValueError("Operator layout applies only to live model trials")
         if self.mode != "fixed" and self.fixed:
             raise ValueError("Only the fixed comparator receives the reviewed action script")
         if self.mode == "fixed" and not self.fixed:
@@ -141,12 +145,16 @@ def write(path, data):
 
 
 def run_public_job(job, cfg, manifest, settings=None):
+    if job.evaluation_policy and settings is None:
+        raise ValueError("Final evaluation jobs require verified release settings")
     if manifest.exists():
         raise ValueError("Use a new manifest path for each attempt")
     job.launch.check_local_references()
     started = time.monotonic()
     row = {"trial": job.trial, "mode": job.mode, "seed": job.seed,
            "settings": settings or {**retry_settings(cfg), "max_actions": cfg.max_actions}, "status": "STARTED"}
+    if job.agent_layout:
+        row["agent_layout"] = job.agent_layout
     write(manifest, row)
     if job.mode == "fixed":
         chooser = FixedChooser(job.fixed)
@@ -159,6 +167,7 @@ def run_public_job(job, cfg, manifest, settings=None):
             cfg, job.launch.plan, verification=job.launch.verification,
             credentials=job.launch.resolve_credentials(), chooser=chooser,
             selection_label={"fixed": "browser_fixed", "random": "browser_random"}.get(job.mode),
+            agent_layout=job.agent_layout,
         )
         row.update(run_id=result["run_id"], status="REPORTED")
     except BaseException as exc:
@@ -183,8 +192,29 @@ def backed_assertions(folder, report):
     return outcomes
 
 
+def backed_readiness_trigger(folder, step, artifact, check):
+    if step.readiness is None or step.readiness.after_action is None:
+        return True
+    trace = folder / "tool_events.jsonl"
+    if not trace.resolve().is_relative_to(folder.resolve()) or not trace.is_file():
+        return False
+    trigger = artifact["readiness"]["trigger"]
+    before, after = trigger.get("action_id", ""), check.get("action_id", "")
+    if not all(re.fullmatch(r"action_[0-9]{4,}", item) for item in (before, after)):
+        return False
+    if int(before.split("_")[-1]) >= int(after.split("_")[-1]):
+        return False
+    return any(
+        event["proposal"].get("goal_id") == step.id and event["proposal"].get("tool") == trigger["action"]
+        and event["result"].get("action_id") == before and event["result"].get("ok") is True
+        for event in (json.loads(line) for line in trace.read_text(encoding="utf-8").splitlines() if line)
+    )
+
+
 def rescore_observations(job, folder, report, outcomes):
     """Independently recompute conclusive assertions using approved expectations."""
+    from .api_contract import response_violation
+
     steps = {step.id: step for step in job.launch.plan.steps}
     profile = job.launch.verification
     deep = {check.id: check for check in profile.checks} if profile else {}
@@ -198,18 +228,46 @@ def rescore_observations(job, folder, report, outcomes):
             if key in steps and ref.startswith("browser_evidence/"):
                 step = steps[key]
                 artifact = load(folder / ref)
-                if not observation_ready(step, artifact):
+                if not observation_ready(step, artifact) or not backed_readiness_trigger(folder, step, artifact, recorded):
                     raise ValueError("Readiness evidence missing")
-                actual = artifact[step.field]
+                actual = browser_value(step, artifact)
                 passed = matches(step.expected, actual, step.match)
             elif key in deep:
                 check = deep[key]
                 expected_prefix = "api_evidence/" if check.layer == "api" else "db_evidence/"
                 if not ref.startswith(expected_prefix):
                     raise ValueError("Unexpected verification evidence type")
-                actual = load(folder / ref)["observed"]
-                passed = (actual["status"] == check.status and matches(check.expected, actual["value"], check.match)
-                          if check.layer == "api" else matches(check.expected, actual, check.match))
+                artifact = load(folder / ref)
+                actual = artifact["observed"]
+                if check.layer != "api":
+                    if check.session_audit:
+                        if (actual["method"] != "read_only_session_store" or actual["before"] != "one"
+                                or actual["session"] != check.session_audit.session
+                                or type(actual["browser_credential_removed"]) is not bool
+                                or actual["after"] not in ("zero", "one", "multiple")):
+                            raise ValueError("Invalid session-store evidence")
+                        passed = actual["after"] == check.expected
+                    else:
+                        if check.row_count and actual not in ("zero", "one", "multiple"):
+                            raise ValueError("Invalid row cardinality evidence")
+                        passed = matches(check.expected, actual, check.match)
+                elif check.response_contract is not None:
+                    if artifact["method"] != "GET" or artifact["path"] != check.path:
+                        raise ValueError("Evidence does not match the approved HTTP check")
+                    documented = actual["documented"]
+                    if (documented["schema"] is None) != (check.response_contract.media_type is None):
+                        raise ValueError("Documented representation does not match the approved contract")
+                    violation = response_violation(check, actual)
+                    if not violation and not check.status_only and actual.get("value_state") == "missing":
+                        violation = {"code": "configured_field_missing", "path": check.field}
+                    passed = not violation and (check.status_only or matches(check.expected, actual["value"], check.match))
+                    actual = {key: value for key, value in actual.items() if key != "violation"}
+                    if violation:
+                        actual["violation"] = violation
+                else:
+                    passed = actual["status"] == check.status and (
+                        check.status_only or matches(check.expected, actual["value"], check.match))
+                    actual = {key: actual[key] for key in ("status", "value") if key in actual}
             else:
                 raise ValueError("Unexpected assertion evidence")
             result[key] = "PASS" if passed else "FAIL"
@@ -278,6 +336,8 @@ def score(truth, manifest_dir, runs_dir, jobs_dir=None, settings=None):
             recorded = manifest.get("settings") or {}
             if manifest.get("seed") != job.seed or any(recorded.get(key) != value for key, value in settings.items()):
                 raise ValueError("Attempt metadata differs from its sealed job or settings")
+            if manifest.get("agent_layout") != job.agent_layout:
+                raise ValueError("Attempt model context differs from its reviewed job")
         run = manifest.get("run_id", "")
         folder = (runs_dir / run).resolve() if re.fullmatch(r"run_[a-f0-9]{12}", run) else None
         if folder and not folder.is_relative_to(runs_dir.resolve()):
@@ -376,12 +436,17 @@ def main():
     args = parser.parse_args()
     if args.command == "run":
         cfg = ModelBrowserSettings()
+        job = PublicJob.model_validate(load(args.job))
+        if job.evaluation_policy and not args.seal:
+            raise ValueError("The final evaluation requires an evaluator-approved cohort seal")
         if args.seal:
             from .evaluation_freeze import config_snapshot, verify_job
             chromium = verify_job(args.seal, args.job, Path(__file__).resolve().parents[1], cfg)
+            if job.evaluation_policy and load(args.seal).get("policy") != job.evaluation_policy:
+                raise ValueError("Job policy does not match the release seal")
             cfg = cfg.model_copy(update={"expected_chromium": chromium})
         settings = config_snapshot(cfg) if args.seal else None
-        run_public_job(PublicJob.model_validate(load(args.job)), cfg, args.attempt_manifest, settings)
+        run_public_job(job, cfg, args.attempt_manifest, settings)
     else:
         if args.output.exists():
             raise ValueError("Use a new output path to preserve previous scores")

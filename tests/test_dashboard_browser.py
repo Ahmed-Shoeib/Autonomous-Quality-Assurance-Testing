@@ -109,6 +109,12 @@ def test_dashboard_browser_worker_completes_without_task_databases(tmp_path, mon
                 {"layer": "api", "id": "api_wrong_status", "path": "/api/status", "status_only": True,
                  "status": 204, "expected": 204},
             ]}
+            body["browser_plan"]["requirements"] = [{"id": "reservation_result", "outcome_index": 0,
+                "check_ids": ["reservation", "api_status", "api_body", "api_wrong_status"]}]
+            invalid = {**body["browser_plan"], "requirements": [
+                {"id": "reservation_result", "outcome_index": 0, "check_ids": ["missing"]}]}
+            rejection = client.put(project_url, json={**body, "browser_plan": invalid})
+            assert rejection.status_code == 422 and "requirement mappings" in rejection.json()["detail"]
             updated = client.put(project_url, json=body)
             assert updated.status_code == 200, updated.text
             changed_request = {**draft_request, "objective": {
@@ -145,6 +151,13 @@ def test_dashboard_browser_worker_completes_without_task_databases(tmp_path, mon
             data = report.json()
             assert data["delivery"] == {"status": "DISABLED", "channel": "off"}
             assert not (cfg.runs_dir / run / "report.md").exists()
+            assert data["report"]["execution_status"] == "FINISHED"
+            assert data["report"]["objective_outcome"] == "FAIL"
+            assert data["report"]["requirement_coverage"]["status"] == "mapped"
+            decisions = [json.loads(line) for line in (cfg.runs_dir / run / "specialist_decisions.jsonl")
+                         .read_text(encoding="utf-8").splitlines()]
+            assert any(row["source"] == "model" and row["provider_call_id"] for row in decisions)
+            assert any(row["source"] == "deterministic" and row["role"] == "api_explorer" for row in decisions)
             checks = {check["rule_id"]: check for check in data["report"]["assertions"]}
             assert {key: check["outcome"] for key, check in checks.items()} == {
                 "reservation": "PASS", "api_status": "PASS", "api_body": "PASS", "api_wrong_status": "FAIL",
