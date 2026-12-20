@@ -2,9 +2,9 @@
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-from pydantic import Field, model_validator
+from pydantic import AnyHttpUrl, Field, model_validator
 
-from .contracts import (AssertionSpec, Capability, Contract, RequirementMapping, TargetProfile,
+from .contracts import (AssertionSpec, Capability, Contract, RequirementMapping, RuleId, TargetProfile,
                         TestObjective, TestPlan, validate_coverage)
 
 ActionName = Literal["navigate", "click", "fill", "select", "toggle", "submit", "reload", "wait", "check"]
@@ -19,6 +19,8 @@ class WorkflowRequest(Contract):
     target: TargetProfile
     objective: TestObjective
     sessions: list[str] = Field(default_factory=lambda: ["default"], min_length=1, max_length=4)
+    browser_read_origins: list[AnyHttpUrl] = Field(default_factory=list, max_length=8,
+                                                  exclude_if=lambda value: not value)
     allow_submit: bool = False
     retain_fixture_data: bool = False
 
@@ -28,6 +30,15 @@ class WorkflowRequest(Contract):
             raise ValueError("A browser target is required")
         if len(set(self.sessions)) != len(self.sessions) or any(not name.strip() for name in self.sessions):
             raise ValueError("Session names must be nonempty and unique")
+        read_origins = set()
+        for url in self.browser_read_origins:
+            if (url.scheme != "https" or url.path not in (None, "/") or url.username is not None
+                    or url.password is not None or url.query is not None or url.fragment is not None):
+                raise ValueError("Browser read dependencies must be bare HTTPS origins")
+            dependency = origin(url)
+            if dependency == origin(self.target.url) or dependency in read_origins:
+                raise ValueError("Browser read dependencies must be distinct external origins")
+            read_origins.add(dependency)
         if self.retain_fixture_data and not self.allow_submit:
             raise ValueError("Fixture retention applies to approved submissions")
         if not self.objective.expected_outcomes:
@@ -102,12 +113,13 @@ class TableProjection(Contract):
 class WorkflowStep(Contract):
     id: str = Field(min_length=1, max_length=60, pattern=r"^[a-zA-Z0-9_-]+$")
     goal: str = Field(min_length=1, max_length=400)
-    expected: Annotated[str, Field(min_length=1, max_length=400)] | list[list[str]]
+    expected: Annotated[str, Field(min_length=1, max_length=400)] | list[list[str]] | list[str]
     field: Literal["title", "visible_text", "url", "status_text", "table_rows", "visible_control"] = "visible_text"
-    match: Literal["contains", "equals"] = "contains"
+    match: Literal["contains", "equals", "contains_all", "in_order"] = "contains"
     session: str = "default"
     needs_login: bool = False
     depends_on: tuple[str, ...] = ()
+    requires_verification: tuple[RuleId, ...] = Field(default=(), exclude_if=lambda value: not value)
     actions: list[ActionName] = Field(min_length=1, max_length=9)
     gate: ObservationGate | None = None
     readiness: ReadinessPolicy | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -122,7 +134,13 @@ class WorkflowStep(Contract):
                 raise ValueError("The readiness trigger must be an approved action")
             if self.readiness.after_action is None and set(self.actions) != {"check"}:
                 raise ValueError("Readiness on step entry requires a check-only step or an approved action trigger")
-        if self.field == "table_rows":
+        if self.match in {"contains_all", "in_order"}:
+            if (self.field != "visible_text" or not isinstance(self.expected, list)
+                    or not 1 <= len(self.expected) <= 20
+                    or any(not isinstance(item, str) or not item.strip() or len(item) > 160 for item in self.expected)
+                    or "wait" in self.actions):
+                raise ValueError("Text fragment checks require visible text, 1–20 literal fragments and structured readiness if waiting is needed")
+        elif self.field == "table_rows":
             if not self.table or self.match != "equals" or not isinstance(self.expected, list):
                 raise ValueError("A table assertion needs a reviewed projection and exact expected rows")
             if len(self.expected) > self.table.max_rows or any(
@@ -143,6 +161,7 @@ class WorkflowStep(Contract):
 
 class WorkflowDraft(Contract):
     steps: list[WorkflowStep] = Field(min_length=1, max_length=12)
+    requirements: list[RequirementMapping] | None = None
 
 
 class ReviewedWorkflow(Contract):

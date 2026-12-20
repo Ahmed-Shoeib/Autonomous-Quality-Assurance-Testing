@@ -3,6 +3,7 @@ import re
 import time
 
 from .contracts import IssueCategory, RunIssue
+from .runner import BudgetExpired
 
 
 def record_provider_stop(tools, code, terminal=True):
@@ -60,6 +61,13 @@ def invoke_with_backoff(model, messages, cfg, tools, role, *, terminal_provider_
                     "agent": role, "event": event, "status": status, "retry_exhausted": True,
                     "blocked_by": blocked_by, "wait_seconds": delay,
                 })
+                if terminal_provider_failure and getattr(tools, "board", None) is not None:
+                    reason = "Groq tool generation rejected" if tool_rejected else "Provider rate limit"
+                    limit = {"retry_count": "retry count", "retry_wait_limit": "retry wait limit",
+                             "run_deadline": "run deadline"}[blocked_by]
+                    record_provider_stop(tools, event)
+                    raise BudgetExpired(f"{reason}: {limit} reached", category=IssueCategory.PROVIDER,
+                                        code=event) from None
                 record_provider_stop(tools, event, terminal_provider_failure)
                 raise
             tools.store.append("provider_events.jsonl", {"agent": role, "event": event,

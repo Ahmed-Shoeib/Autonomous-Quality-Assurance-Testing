@@ -1,0 +1,1623 @@
+[
+  {
+    "kind": "browser",
+    "name": "QA Playground v2 01 - Public navigation",
+    "app_url": "https://qa-playground-automation-testing.onrender.com/",
+    "browser_request": {
+      "target": {
+        "url": "https://qa-playground-automation-testing.onrender.com/"
+      },
+      "objective": {
+        "description": "Follow visible public navigation into catalog, product detail, and contact. Verify that the visible Pricing link leads to a working public page.",
+        "expected_outcomes": [
+          "The Products link opens the catalog.",
+          "Wireless Mouse opens a product detail page with its published name and price.",
+          "The Contact link leads to a page with the Send Message control.",
+          "Sign Up opens an account form with a Confirm Password control.",
+          "The visible Pricing link resolves to HTTP 200."
+        ],
+        "test_data": {}
+      },
+      "sessions": [
+        "browse",
+        "contact",
+        "signup",
+        "pricing"
+      ],
+      "allow_submit": false
+    },
+    "browser_plan": {
+      "request": {
+        "target": {
+          "url": "https://qa-playground-automation-testing.onrender.com/"
+        },
+        "objective": {
+          "description": "Follow visible public navigation into catalog, product detail, and contact. Verify that the visible Pricing link leads to a working public page.",
+          "expected_outcomes": [
+            "The Products link opens the catalog.",
+            "Wireless Mouse opens a product detail page with its published name and price.",
+            "The Contact link leads to a page with the Send Message control.",
+            "Sign Up opens an account form with a Confirm Password control.",
+            "The visible Pricing link resolves to HTTP 200."
+          ],
+          "test_data": {}
+        },
+        "sessions": [
+          "browse",
+          "contact",
+          "signup",
+          "pricing"
+        ],
+        "allow_submit": false
+      },
+      "steps": [
+        {
+          "id": "open_catalog",
+          "goal": "Use the Products navigation link and observe Products.",
+          "expected": "Products",
+          "actions": [
+            "click",
+            "check"
+          ],
+          "readiness": {
+            "after_action": "click",
+            "timeout_ms": 5000,
+            "conditions": [
+              {
+                "kind": "loading_complete"
+              },
+              {
+                "kind": "stable_result",
+                "field": "visible_text",
+                "quiet_ms": 350
+              }
+            ],
+            "after_control": {
+              "name": "Products",
+              "role": "link"
+            }
+          },
+          "field": "title",
+          "match": "contains",
+          "session": "browse"
+        },
+        {
+          "id": "open_mouse",
+          "goal": "Open Wireless Mouse from the product catalog. Check the item detail shows its published name and price.",
+          "expected": [
+            "Wireless Mouse",
+            "$19.99"
+          ],
+          "actions": [
+            "click",
+            "check"
+          ],
+          "readiness": {
+            "after_action": "click",
+            "timeout_ms": 5000,
+            "conditions": [
+              {
+                "kind": "loading_complete"
+              },
+              {
+                "kind": "stable_result",
+                "field": "visible_text",
+                "quiet_ms": 350
+              }
+            ],
+            "after_control": {
+              "name": "Wireless Mouse",
+              "role": "link"
+            }
+          },
+          "field": "visible_text",
+          "match": "contains_all",
+          "depends_on": [
+            "open_catalog"
+          ],
+          "session": "browse"
+        },
+        {
+          "id": "open_contact",
+          "goal": "Follow Contact from the header and observe the contact form.",
+          "expected": "Send Message",
+          "actions": [
+            "click",
+            "check"
+          ],
+          "readiness": {
+            "after_action": "click",
+            "timeout_ms": 5000,
+            "conditions": [
+              {
+                "kind": "loading_complete"
+              },
+              {
+                "kind": "stable_result",
+                "field": "visible_text",
+                "quiet_ms": 350
+              }
+            ],
+            "after_control": {
+              "name": "Contact",
+              "role": "link"
+            }
+          },
+          "field": "visible_control",
+          "match": "equals",
+          "session": "contact"
+        },
+        {
+          "id": "signup_form",
+          "goal": "Follow Sign Up and verify that the form displays the Confirm Password field. Leave account data blank.",
+          "expected": "Confirm Password",
+          "actions": [
+            "click",
+            "check"
+          ],
+          "readiness": {
+            "after_action": "click",
+            "timeout_ms": 5000,
+            "conditions": [
+              {
+                "kind": "loading_complete"
+              },
+              {
+                "kind": "stable_result",
+                "field": "visible_text",
+                "quiet_ms": 350
+              }
+            ],
+            "after_control": {
+              "name": "Sign Up",
+              "role": "link"
+            }
+          },
+          "field": "visible_control",
+          "match": "equals",
+          "session": "signup"
+        },
+        {
+          "id": "pricing_link",
+          "goal": "Observe the visible Pricing link in the storefront header.",
+          "expected": "Pricing",
+          "actions": [
+            "check"
+          ],
+          "field": "visible_control",
+          "match": "equals",
+          "session": "pricing"
+        }
+      ],
+      "requirements": [
+        {
+          "id": "NAV-01",
+          "outcome_index": 0,
+          "check_ids": [
+            "open_catalog"
+          ]
+        },
+        {
+          "id": "NAV-02",
+          "outcome_index": 1,
+          "check_ids": [
+            "open_mouse"
+          ]
+        },
+        {
+          "id": "NAV-03",
+          "outcome_index": 2,
+          "check_ids": [
+            "open_contact"
+          ]
+        },
+        {
+          "id": "NAV-04",
+          "outcome_index": 3,
+          "check_ids": [
+            "signup_form"
+          ]
+        },
+        {
+          "id": "NAV-05",
+          "outcome_index": 4,
+          "check_ids": [
+            "pricing_link",
+            "pricing_response"
+          ]
+        }
+      ]
+    },
+    "browser_credentials": {},
+    "browser_verification": {
+      "checks": [
+        {
+          "id": "pricing_response",
+          "layer": "api",
+          "path": "/pricing",
+          "status": 200,
+          "status_only": true,
+          "expected": 200,
+          "after_browser_step": "pricing_link"
+        }
+      ],
+      "replay_failures": true,
+      "prioritize_replay": true,
+      "prioritize_checkpoint_api": false
+    },
+    "max_actions": 45,
+    "max_seconds": 360,
+    "max_model_tokens": 35000,
+    "llm_provider": "groq",
+    "llm_model": "openai/gpt-oss-20b",
+    "llm_reasoning_effort": "low"
+  },
+  {
+    "kind": "browser",
+    "name": "QA Playground v2 02A - Search and category",
+    "app_url": "https://qa-playground-automation-testing.onrender.com/products",
+    "browser_request": {
+      "target": {
+        "url": "https://qa-playground-automation-testing.onrender.com/products"
+      },
+      "objective": {
+        "description": "Use independent fresh catalog sessions to verify quick filtering, category selection and both directions of price sorting.",
+        "expected_outcomes": [
+          "The exact product-name quick filter keeps the Wireless Mouse visible.",
+          "The lowercase quick filter matches the Wireless Mouse case-insensitively.",
+          "Choosing Books displays Clean Code and The Pragmatic Programmer."
+        ],
+        "test_data": {
+          "exact_query": "Wireless Mouse",
+          "lowercase_query": "mouse",
+          "category": "Books",
+          "ascending": "Price: Low to High",
+          "descending": "Price: High to Low"
+        }
+      },
+      "sessions": [
+        "exact",
+        "lowercase",
+        "books"
+      ],
+      "allow_submit": false
+    },
+    "browser_plan": {
+      "request": {
+        "target": {
+          "url": "https://qa-playground-automation-testing.onrender.com/products"
+        },
+        "objective": {
+          "description": "Use independent fresh catalog sessions to verify quick filtering, category selection and both directions of price sorting.",
+          "expected_outcomes": [
+            "The exact product-name quick filter keeps the Wireless Mouse visible.",
+            "The lowercase quick filter matches the Wireless Mouse case-insensitively.",
+            "Choosing Books displays Clean Code and The Pragmatic Programmer."
+          ],
+          "test_data": {
+            "exact_query": "Wireless Mouse",
+            "lowercase_query": "mouse",
+            "category": "Books",
+            "ascending": "Price: Low to High",
+            "descending": "Price: High to Low"
+          }
+        },
+        "sessions": [
+          "exact",
+          "lowercase",
+          "books"
+        ],
+        "allow_submit": false
+      },
+      "steps": [
+        {
+          "id": "search_exact",
+          "goal": "Fill Quick filter by name with exact_query. Wireless Mouse should remain visible.",
+          "expected": "Wireless Mouse",
+          "actions": [
+            "fill",
+            "check"
+          ],
+          "readiness": {
+            "after_action": "fill",
+            "timeout_ms": 5000,
+            "conditions": [
+              {
+                "kind": "loading_complete"
+              },
+              {
+                "kind": "stable_result",
+                "field": "visible_text",
+                "quiet_ms": 350
+              }
+            ],
+            "after_control": {
+              "name": "Quick filter by name...",
+              "role": "textbox"
+            }
+          },
+          "session": "exact"
+        },
+        {
+          "id": "search_lowercase",
+          "goal": "Fill Quick filter by name with lowercase_query. Wireless Mouse should remain visible.",
+          "expected": "Wireless Mouse",
+          "actions": [
+            "fill",
+            "check"
+          ],
+          "readiness": {
+            "after_action": "fill",
+            "timeout_ms": 5000,
+            "conditions": [
+              {
+                "kind": "loading_complete"
+              },
+              {
+                "kind": "stable_result",
+                "field": "visible_text",
+                "quiet_ms": 350
+              }
+            ],
+            "after_control": {
+              "name": "Quick filter by name...",
+              "role": "textbox"
+            }
+          },
+          "session": "lowercase"
+        },
+        {
+          "id": "category_books",
+          "goal": "Choose the category alias in the category dropdown and verify the two documented books appear.",
+          "expected": [
+            "Clean Code",
+            "The Pragmatic Programmer"
+          ],
+          "actions": [
+            "select",
+            "check"
+          ],
+          "readiness": {
+            "after_action": "select",
+            "timeout_ms": 5000,
+            "conditions": [
+              {
+                "kind": "loading_complete"
+              },
+              {
+                "kind": "stable_result",
+                "field": "visible_text",
+                "quiet_ms": 350
+              }
+            ]
+          },
+          "field": "visible_text",
+          "match": "contains_all",
+          "session": "books"
+        }
+      ],
+      "requirements": [
+        {
+          "id": "CAT-01",
+          "outcome_index": 0,
+          "check_ids": [
+            "search_exact"
+          ]
+        },
+        {
+          "id": "CAT-02",
+          "outcome_index": 1,
+          "check_ids": [
+            "search_lowercase"
+          ]
+        },
+        {
+          "id": "CAT-03",
+          "outcome_index": 2,
+          "check_ids": [
+            "category_books"
+          ]
+        }
+      ]
+    },
+    "browser_credentials": {},
+    "max_actions": 45,
+    "max_seconds": 360,
+    "max_model_tokens": 35000,
+    "llm_provider": "groq",
+    "llm_model": "openai/gpt-oss-20b",
+    "llm_reasoning_effort": "low"
+  },
+  {
+    "kind": "browser",
+    "name": "QA Playground v2 02B - Price sorting",
+    "app_url": "https://qa-playground-automation-testing.onrender.com/products",
+    "browser_request": {
+      "target": {
+        "url": "https://qa-playground-automation-testing.onrender.com/products"
+      },
+      "objective": {
+        "description": "Use independent fresh catalog sessions to verify quick filtering, category selection and both directions of price sorting.",
+        "expected_outcomes": [
+          "Low to High places the 19.99 mouse before the 59.99 keyboard.",
+          "High to Low places the 59.99 keyboard before the 19.99 mouse."
+        ],
+        "test_data": {
+          "exact_query": "Wireless Mouse",
+          "lowercase_query": "mouse",
+          "category": "Books",
+          "ascending": "Price: Low to High",
+          "descending": "Price: High to Low"
+        }
+      },
+      "sessions": [
+        "ascending",
+        "descending"
+      ],
+      "allow_submit": false
+    },
+    "browser_plan": {
+      "request": {
+        "target": {
+          "url": "https://qa-playground-automation-testing.onrender.com/products"
+        },
+        "objective": {
+          "description": "Use independent fresh catalog sessions to verify quick filtering, category selection and both directions of price sorting.",
+          "expected_outcomes": [
+            "Low to High places the 19.99 mouse before the 59.99 keyboard.",
+            "High to Low places the 59.99 keyboard before the 19.99 mouse."
+          ],
+          "test_data": {
+            "exact_query": "Wireless Mouse",
+            "lowercase_query": "mouse",
+            "category": "Books",
+            "ascending": "Price: Low to High",
+            "descending": "Price: High to Low"
+          }
+        },
+        "sessions": [
+          "ascending",
+          "descending"
+        ],
+        "allow_submit": false
+      },
+      "steps": [
+        {
+          "id": "sort_ascending",
+          "goal": "Choose the ascending alias in the sort dropdown. Compare the two named products in the rendered order.",
+          "expected": [
+            "Wireless Mouse",
+            "Mechanical Keyboard"
+          ],
+          "actions": [
+            "select",
+            "check"
+          ],
+          "readiness": {
+            "after_action": "select",
+            "timeout_ms": 5000,
+            "conditions": [
+              {
+                "kind": "loading_complete"
+              },
+              {
+                "kind": "stable_result",
+                "field": "visible_text",
+                "quiet_ms": 350
+              }
+            ]
+          },
+          "field": "visible_text",
+          "match": "in_order",
+          "session": "ascending"
+        },
+        {
+          "id": "sort_descending",
+          "goal": "Choose the descending alias in the sort dropdown. Compare the two named products in the rendered order.",
+          "expected": [
+            "Mechanical Keyboard",
+            "Wireless Mouse"
+          ],
+          "actions": [
+            "select",
+            "check"
+          ],
+          "readiness": {
+            "after_action": "select",
+            "timeout_ms": 5000,
+            "conditions": [
+              {
+                "kind": "loading_complete"
+              },
+              {
+                "kind": "stable_result",
+                "field": "visible_text",
+                "quiet_ms": 350
+              }
+            ]
+          },
+          "field": "visible_text",
+          "match": "in_order",
+          "session": "descending"
+        }
+      ],
+      "requirements": [
+        {
+          "id": "CAT-04",
+          "outcome_index": 0,
+          "check_ids": [
+            "sort_ascending"
+          ]
+        },
+        {
+          "id": "CAT-05",
+          "outcome_index": 1,
+          "check_ids": [
+            "sort_descending"
+          ]
+        }
+      ]
+    },
+    "browser_credentials": {},
+    "max_actions": 45,
+    "max_seconds": 360,
+    "max_model_tokens": 35000,
+    "llm_provider": "groq",
+    "llm_model": "openai/gpt-oss-20b",
+    "llm_reasoning_effort": "low"
+  },
+  {
+    "kind": "browser",
+    "name": "QA Playground v2 03 - Public API",
+    "app_url": "https://qa-playground-automation-testing.onrender.com/products",
+    "browser_request": {
+      "target": {
+        "url": "https://qa-playground-automation-testing.onrender.com/products"
+      },
+      "objective": {
+        "description": "Read the documented public product catalogue, the two seeded product details and an absent catalogue item. Check identity, price values and HTTP responses against the published contract.",
+        "expected_outcomes": [
+          "The public catalogue endpoint returns HTTP 200.",
+          "Product 1 returns HTTP 200 with number 19.99 as its price.",
+          "Product 2 returns HTTP 200 with number 59.99 as its price.",
+          "Product 3 returns the name USB-C Hub.",
+          "A confirmed absent catalog ID returns HTTP 404."
+        ],
+        "test_data": {}
+      },
+      "sessions": [
+        "default"
+      ],
+      "allow_submit": false
+    },
+    "browser_plan": {
+      "request": {
+        "target": {
+          "url": "https://qa-playground-automation-testing.onrender.com/products"
+        },
+        "objective": {
+          "description": "Read the documented public product catalogue, the two seeded product details and an absent catalogue item. Check identity, price values and HTTP responses against the published contract.",
+          "expected_outcomes": [
+            "The public catalogue endpoint returns HTTP 200.",
+            "Product 1 returns HTTP 200 with number 19.99 as its price.",
+            "Product 2 returns HTTP 200 with number 59.99 as its price.",
+            "Product 3 returns the name USB-C Hub.",
+            "A confirmed absent catalog ID returns HTTP 404."
+          ],
+          "test_data": {}
+        },
+        "sessions": [
+          "default"
+        ],
+        "allow_submit": false
+      },
+      "steps": [
+        {
+          "id": "catalog_context",
+          "goal": "Observe the two named catalogue items before independently reading the API.",
+          "expected": [
+            "Wireless Mouse",
+            "Mechanical Keyboard"
+          ],
+          "actions": [
+            "check"
+          ],
+          "field": "visible_text",
+          "match": "contains_all"
+        }
+      ],
+      "requirements": [
+        {
+          "id": "API-01",
+          "outcome_index": 0,
+          "check_ids": [
+            "catalog_status"
+          ]
+        },
+        {
+          "id": "API-02",
+          "outcome_index": 1,
+          "check_ids": [
+            "mouse_price"
+          ]
+        },
+        {
+          "id": "API-03",
+          "outcome_index": 2,
+          "check_ids": [
+            "keyboard_price"
+          ]
+        },
+        {
+          "id": "API-04",
+          "outcome_index": 3,
+          "check_ids": [
+            "hub_name"
+          ]
+        },
+        {
+          "id": "API-05",
+          "outcome_index": 4,
+          "check_ids": [
+            "missing_product"
+          ]
+        }
+      ]
+    },
+    "browser_credentials": {},
+    "browser_verification": {
+      "checks": [
+        {
+          "id": "catalog_status",
+          "layer": "api",
+          "path": "/api/products",
+          "status_only": true,
+          "status": 200,
+          "expected": 200,
+          "after_browser_step": "catalog_context"
+        },
+        {
+          "id": "mouse_price",
+          "layer": "api",
+          "path": "/api/products/1",
+          "status": 200,
+          "field": [
+            "product",
+            "price"
+          ],
+          "expected": 19.99,
+          "after_browser_step": "catalog_context"
+        },
+        {
+          "id": "keyboard_price",
+          "layer": "api",
+          "path": "/api/products/2",
+          "status": 200,
+          "field": [
+            "product",
+            "price"
+          ],
+          "expected": 59.99,
+          "after_browser_step": "catalog_context"
+        },
+        {
+          "id": "hub_name",
+          "layer": "api",
+          "path": "/api/products/3",
+          "status": 200,
+          "field": [
+            "product",
+            "name"
+          ],
+          "expected": "USB-C Hub",
+          "after_browser_step": "catalog_context"
+        },
+        {
+          "id": "missing_product",
+          "layer": "api",
+          "path": "/api/products/999999",
+          "status_only": true,
+          "status": 404,
+          "expected": 404,
+          "after_browser_step": "catalog_context"
+        }
+      ],
+      "replay_failures": true,
+      "prioritize_replay": true,
+      "prioritize_checkpoint_api": true
+    },
+    "max_actions": 45,
+    "max_seconds": 360,
+    "max_model_tokens": 35000,
+    "llm_provider": "groq",
+    "llm_model": "openai/gpt-oss-20b",
+    "llm_reasoning_effort": "low"
+  },
+  {
+    "kind": "browser",
+    "name": "QA Playground v2 04A - Contact valid data",
+    "app_url": "https://qa-playground-automation-testing.onrender.com/contact",
+    "browser_request": {
+      "target": {
+        "url": "https://qa-playground-automation-testing.onrender.com/contact"
+      },
+      "objective": {
+        "description": "Exercise the practice-only contact form in independent sessions. Verify successful acknowledgement for ordinary and plus-addressed valid synthetic inputs, and verify that blank submission receives required-field feedback.",
+        "expected_outcomes": [
+          "A complete contact form with an ordinary valid test email displays the acknowledgement."
+        ],
+        "test_data": {
+          "name": "QA Playground Tester",
+          "ordinary_email": "qa.playground@example.test",
+          "plus_email": "qa.playground+test@example.test",
+          "message": "Synthetic practice validation sample. No reply requested."
+        }
+      },
+      "sessions": [
+        "valid"
+      ],
+      "allow_submit": true
+    },
+    "browser_plan": {
+      "request": {
+        "target": {
+          "url": "https://qa-playground-automation-testing.onrender.com/contact"
+        },
+        "objective": {
+          "description": "Exercise the practice-only contact form in independent sessions. Verify successful acknowledgement for ordinary and plus-addressed valid synthetic inputs, and verify that blank submission receives required-field feedback.",
+          "expected_outcomes": [
+            "A complete contact form with an ordinary valid test email displays the acknowledgement."
+          ],
+          "test_data": {
+            "name": "QA Playground Tester",
+            "ordinary_email": "qa.playground@example.test",
+            "plus_email": "qa.playground+test@example.test",
+            "message": "Synthetic practice validation sample. No reply requested."
+          }
+        },
+        "sessions": [
+          "valid"
+        ],
+        "allow_submit": true
+      },
+      "steps": [
+        {
+          "id": "contact_valid",
+          "goal": "Fill Name, Email and Message using name, ordinary_email and message. Submit Send Message once.",
+          "expected": "Thanks! Your message has been received.",
+          "actions": [
+            "fill",
+            "submit",
+            "check"
+          ],
+          "readiness": {
+            "after_action": "submit",
+            "timeout_ms": 5000,
+            "conditions": [
+              {
+                "kind": "loading_complete"
+              },
+              {
+                "kind": "stable_result",
+                "field": "visible_text",
+                "quiet_ms": 350
+              }
+            ],
+            "after_control": {
+              "name": "Send Message",
+              "role": "button"
+            }
+          },
+          "session": "valid"
+        }
+      ],
+      "requirements": [
+        {
+          "id": "FORM-01",
+          "outcome_index": 0,
+          "check_ids": [
+            "contact_valid"
+          ]
+        }
+      ]
+    },
+    "browser_credentials": {},
+    "max_actions": 45,
+    "max_seconds": 360,
+    "max_model_tokens": 35000,
+    "llm_provider": "groq",
+    "llm_model": "openai/gpt-oss-20b",
+    "llm_reasoning_effort": "low"
+  },
+  {
+    "kind": "browser",
+    "name": "QA Playground v2 04B - Contact required fields",
+    "app_url": "https://qa-playground-automation-testing.onrender.com/contact",
+    "browser_request": {
+      "target": {
+        "url": "https://qa-playground-automation-testing.onrender.com/contact"
+      },
+      "objective": {
+        "description": "Exercise the practice-only contact form in independent sessions. Verify successful acknowledgement for ordinary and plus-addressed valid synthetic inputs, and verify that blank submission receives required-field feedback.",
+        "expected_outcomes": [
+          "A completely blank contact submission displays required-field feedback."
+        ],
+        "test_data": {
+          "name": "QA Playground Tester",
+          "ordinary_email": "qa.playground@example.test",
+          "plus_email": "qa.playground+test@example.test",
+          "message": "Synthetic practice validation sample. No reply requested."
+        }
+      },
+      "sessions": [
+        "empty"
+      ],
+      "allow_submit": true
+    },
+    "browser_plan": {
+      "request": {
+        "target": {
+          "url": "https://qa-playground-automation-testing.onrender.com/contact"
+        },
+        "objective": {
+          "description": "Exercise the practice-only contact form in independent sessions. Verify successful acknowledgement for ordinary and plus-addressed valid synthetic inputs, and verify that blank submission receives required-field feedback.",
+          "expected_outcomes": [
+            "A completely blank contact submission displays required-field feedback."
+          ],
+          "test_data": {
+            "name": "QA Playground Tester",
+            "ordinary_email": "qa.playground@example.test",
+            "plus_email": "qa.playground+test@example.test",
+            "message": "Synthetic practice validation sample. No reply requested."
+          }
+        },
+        "sessions": [
+          "empty"
+        ],
+        "allow_submit": true
+      },
+      "steps": [
+        {
+          "id": "contact_blank",
+          "goal": "With all fields empty, use Send Message once and verify required-field feedback.",
+          "expected": "All fields are required.",
+          "actions": [
+            "submit",
+            "check"
+          ],
+          "readiness": {
+            "after_action": "submit",
+            "timeout_ms": 5000,
+            "conditions": [
+              {
+                "kind": "loading_complete"
+              },
+              {
+                "kind": "stable_result",
+                "field": "visible_text",
+                "quiet_ms": 350
+              }
+            ],
+            "after_control": {
+              "name": "Send Message",
+              "role": "button"
+            }
+          },
+          "session": "empty"
+        }
+      ],
+      "requirements": [
+        {
+          "id": "FORM-02",
+          "outcome_index": 0,
+          "check_ids": [
+            "contact_blank"
+          ]
+        }
+      ]
+    },
+    "browser_credentials": {},
+    "max_actions": 45,
+    "max_seconds": 360,
+    "max_model_tokens": 35000,
+    "llm_provider": "groq",
+    "llm_model": "openai/gpt-oss-20b",
+    "llm_reasoning_effort": "low"
+  },
+  {
+    "kind": "browser",
+    "name": "QA Playground v2 04C - Contact plus-address",
+    "app_url": "https://qa-playground-automation-testing.onrender.com/contact",
+    "browser_request": {
+      "target": {
+        "url": "https://qa-playground-automation-testing.onrender.com/contact"
+      },
+      "objective": {
+        "description": "Exercise the practice-only contact form in independent sessions. Verify successful acknowledgement for ordinary and plus-addressed valid synthetic inputs, and verify that blank submission receives required-field feedback.",
+        "expected_outcomes": [
+          "A valid plus-addressed test email receives the same acknowledgement."
+        ],
+        "test_data": {
+          "name": "QA Playground Tester",
+          "ordinary_email": "qa.playground@example.test",
+          "plus_email": "qa.playground+test@example.test",
+          "message": "Synthetic practice validation sample. No reply requested."
+        }
+      },
+      "sessions": [
+        "plus"
+      ],
+      "allow_submit": true
+    },
+    "browser_plan": {
+      "request": {
+        "target": {
+          "url": "https://qa-playground-automation-testing.onrender.com/contact"
+        },
+        "objective": {
+          "description": "Exercise the practice-only contact form in independent sessions. Verify successful acknowledgement for ordinary and plus-addressed valid synthetic inputs, and verify that blank submission receives required-field feedback.",
+          "expected_outcomes": [
+            "A valid plus-addressed test email receives the same acknowledgement."
+          ],
+          "test_data": {
+            "name": "QA Playground Tester",
+            "ordinary_email": "qa.playground@example.test",
+            "plus_email": "qa.playground+test@example.test",
+            "message": "Synthetic practice validation sample. No reply requested."
+          }
+        },
+        "sessions": [
+          "plus"
+        ],
+        "allow_submit": true
+      },
+      "steps": [
+        {
+          "id": "contact_plus",
+          "goal": "Fill Name, Email and Message using name, plus_email and message. Submit Send Message once.",
+          "expected": "Thanks! Your message has been received.",
+          "actions": [
+            "fill",
+            "submit",
+            "check"
+          ],
+          "readiness": {
+            "after_action": "submit",
+            "timeout_ms": 5000,
+            "conditions": [
+              {
+                "kind": "loading_complete"
+              },
+              {
+                "kind": "stable_result",
+                "field": "visible_text",
+                "quiet_ms": 350
+              }
+            ],
+            "after_control": {
+              "name": "Send Message",
+              "role": "button"
+            }
+          },
+          "session": "plus"
+        }
+      ],
+      "requirements": [
+        {
+          "id": "FORM-03",
+          "outcome_index": 0,
+          "check_ids": [
+            "contact_plus"
+          ]
+        }
+      ]
+    },
+    "browser_credentials": {},
+    "max_actions": 45,
+    "max_seconds": 360,
+    "max_model_tokens": 35000,
+    "llm_provider": "groq",
+    "llm_model": "openai/gpt-oss-20b",
+    "llm_reasoning_effort": "low"
+  },
+  {
+    "kind": "browser",
+    "name": "QA Playground v2 05 - Authenticated session lifecycle",
+    "app_url": "https://qa-playground-automation-testing.onrender.com/login",
+    "browser_request": {
+      "target": {
+        "url": "https://qa-playground-automation-testing.onrender.com/login"
+      },
+      "objective": {
+        "description": "Use the maintainer's demo customer to check normal sign-in, profile, reload persistence and logout. While the member is signed in, open the Orders link in a separate guest browser context and check its normal sign-in redirect.",
+        "expected_outcomes": [
+          "Published demo credentials sign in and expose the Logout control.",
+          "The demo customer's profile displays the published account name.",
+          "Reload preserves the signed-in browser session.",
+          "A new guest context following Orders is sent to the sign-in form.",
+          "Ordinary logout replaces Logout with the guest Login link."
+        ],
+        "test_data": {}
+      },
+      "sessions": [
+        "member",
+        "guest"
+      ],
+      "allow_submit": true
+    },
+    "browser_plan": {
+      "request": {
+        "target": {
+          "url": "https://qa-playground-automation-testing.onrender.com/login"
+        },
+        "objective": {
+          "description": "Use the maintainer's demo customer to check normal sign-in, profile, reload persistence and logout. While the member is signed in, open the Orders link in a separate guest browser context and check its normal sign-in redirect.",
+          "expected_outcomes": [
+            "Published demo credentials sign in and expose the Logout control.",
+            "The demo customer's profile displays the published account name.",
+            "Reload preserves the signed-in browser session.",
+            "A new guest context following Orders is sent to the sign-in form.",
+            "Ordinary logout replaces Logout with the guest Login link."
+          ],
+          "test_data": {}
+        },
+        "sessions": [
+          "member",
+          "guest"
+        ],
+        "allow_submit": true
+      },
+      "steps": [
+        {
+          "id": "sign_in",
+          "goal": "Fill Email and Password using username and password. Submit Login once and verify the Logout control.",
+          "expected": "Logout",
+          "actions": [
+            "fill",
+            "submit",
+            "check"
+          ],
+          "readiness": {
+            "after_action": "submit",
+            "timeout_ms": 5000,
+            "conditions": [
+              {
+                "kind": "loading_complete"
+              },
+              {
+                "kind": "stable_result",
+                "field": "visible_text",
+                "quiet_ms": 350
+              }
+            ],
+            "after_control": {
+              "name": "Login",
+              "role": "button"
+            }
+          },
+          "field": "visible_control",
+          "match": "equals",
+          "session": "member",
+          "needs_login": true
+        },
+        {
+          "id": "profile",
+          "goal": "Open the signed-in Charlie Customer profile link and verify the profile and published display name.",
+          "expected": [
+            "My Profile",
+            "Charlie Customer"
+          ],
+          "actions": [
+            "click",
+            "check"
+          ],
+          "readiness": {
+            "after_action": "click",
+            "timeout_ms": 5000,
+            "conditions": [
+              {
+                "kind": "loading_complete"
+              },
+              {
+                "kind": "stable_result",
+                "field": "visible_text",
+                "quiet_ms": 350
+              }
+            ],
+            "after_control": {
+              "name": "Charlie Customer",
+              "role": "link"
+            }
+          },
+          "field": "visible_text",
+          "match": "contains_all",
+          "depends_on": [
+            "sign_in"
+          ],
+          "session": "member"
+        },
+        {
+          "id": "member_reload",
+          "goal": "Reload the member page and verify Logout is still available.",
+          "expected": "Logout",
+          "actions": [
+            "reload",
+            "check"
+          ],
+          "readiness": {
+            "after_action": "reload",
+            "timeout_ms": 5000,
+            "conditions": [
+              {
+                "kind": "loading_complete"
+              },
+              {
+                "kind": "stable_result",
+                "field": "visible_text",
+                "quiet_ms": 350
+              }
+            ]
+          },
+          "field": "visible_control",
+          "match": "equals",
+          "depends_on": [
+            "sign_in"
+          ],
+          "session": "member"
+        },
+        {
+          "id": "guest_orders",
+          "goal": "In this separate guest context, click the Orders link and verify the normal redirect to the Login form.",
+          "expected": "/login?next=%2Forders",
+          "actions": [
+            "click",
+            "check"
+          ],
+          "readiness": {
+            "after_action": "click",
+            "timeout_ms": 5000,
+            "conditions": [
+              {
+                "kind": "loading_complete"
+              },
+              {
+                "kind": "stable_result",
+                "field": "visible_text",
+                "quiet_ms": 350
+              }
+            ],
+            "after_control": {
+              "name": "Orders",
+              "role": "link"
+            }
+          },
+          "field": "url",
+          "match": "contains",
+          "session": "guest"
+        },
+        {
+          "id": "sign_out",
+          "goal": "Use the normal Logout control once then verify the Login link is restored.",
+          "expected": "Login",
+          "actions": [
+            "submit",
+            "check"
+          ],
+          "readiness": {
+            "after_action": "submit",
+            "timeout_ms": 5000,
+            "conditions": [
+              {
+                "kind": "loading_complete"
+              },
+              {
+                "kind": "stable_result",
+                "field": "visible_text",
+                "quiet_ms": 350
+              }
+            ],
+            "after_control": {
+              "name": "Logout",
+              "role": "button"
+            }
+          },
+          "field": "visible_control",
+          "match": "equals",
+          "depends_on": [
+            "sign_in"
+          ],
+          "session": "member"
+        }
+      ],
+      "requirements": [
+        {
+          "id": "AUTH-01",
+          "outcome_index": 0,
+          "check_ids": [
+            "sign_in"
+          ]
+        },
+        {
+          "id": "AUTH-02",
+          "outcome_index": 1,
+          "check_ids": [
+            "profile"
+          ]
+        },
+        {
+          "id": "AUTH-03",
+          "outcome_index": 2,
+          "check_ids": [
+            "member_reload"
+          ]
+        },
+        {
+          "id": "AUTH-04",
+          "outcome_index": 3,
+          "check_ids": [
+            "guest_orders"
+          ]
+        },
+        {
+          "id": "AUTH-05",
+          "outcome_index": 4,
+          "check_ids": [
+            "sign_out"
+          ]
+        }
+      ]
+    },
+    "browser_credentials": {
+      "member": {
+        "username": "QA_BROWSER_PLAYGROUND_USER",
+        "password": "QA_BROWSER_PLAYGROUND_PASSWORD"
+      }
+    },
+    "max_actions": 50,
+    "max_seconds": 420,
+    "max_model_tokens": 40000,
+    "llm_provider": "groq",
+    "llm_model": "openai/gpt-oss-20b",
+    "llm_reasoning_effort": "low"
+  },
+  {
+    "kind": "browser",
+    "name": "QA Playground v2 06 - Rejected credentials",
+    "app_url": "https://qa-playground-automation-testing.onrender.com/login",
+    "browser_request": {
+      "target": {
+        "url": "https://qa-playground-automation-testing.onrender.com/login"
+      },
+      "objective": {
+        "description": "Use the published demo email and the designated synthetic incorrect password in a fresh session. Submit a single ordinary login attempt and verify the documented invalid-credentials response.",
+        "expected_outcomes": [
+          "Incorrect credentials receive a visible invalid-credentials error."
+        ],
+        "test_data": {}
+      },
+      "sessions": [
+        "default"
+      ],
+      "allow_submit": true
+    },
+    "browser_plan": {
+      "request": {
+        "target": {
+          "url": "https://qa-playground-automation-testing.onrender.com/login"
+        },
+        "objective": {
+          "description": "Use the published demo email and the designated synthetic incorrect password in a fresh session. Submit a single ordinary login attempt and verify the documented invalid-credentials response.",
+          "expected_outcomes": [
+            "Incorrect credentials receive a visible invalid-credentials error."
+          ],
+          "test_data": {}
+        },
+        "sessions": [
+          "default"
+        ],
+        "allow_submit": true
+      },
+      "steps": [
+        {
+          "id": "reject_login",
+          "goal": "Use username for Email and the designated password alias for this negative test. Submit Login once.",
+          "expected": "Invalid email or password.",
+          "actions": [
+            "fill",
+            "submit",
+            "check"
+          ],
+          "readiness": {
+            "after_action": "submit",
+            "timeout_ms": 5000,
+            "conditions": [
+              {
+                "kind": "loading_complete"
+              },
+              {
+                "kind": "stable_result",
+                "field": "visible_text",
+                "quiet_ms": 350
+              }
+            ],
+            "after_control": {
+              "name": "Login",
+              "role": "button"
+            }
+          },
+          "needs_login": true
+        }
+      ],
+      "requirements": [
+        {
+          "id": "AUTH-06",
+          "outcome_index": 0,
+          "check_ids": [
+            "reject_login"
+          ]
+        }
+      ]
+    },
+    "browser_credentials": {
+      "default": {
+        "username": "QA_BROWSER_PLAYGROUND_USER",
+        "password": "QA_BROWSER_PLAYGROUND_INCORRECT"
+      }
+    },
+    "max_actions": 45,
+    "max_seconds": 360,
+    "max_model_tokens": 35000,
+    "llm_provider": "groq",
+    "llm_model": "openai/gpt-oss-20b",
+    "llm_reasoning_effort": "low"
+  },
+  {
+    "kind": "browser",
+    "name": "QA Playground v2 07 - Session cart CRUD",
+    "app_url": "https://qa-playground-automation-testing.onrender.com/products/1",
+    "browser_request": {
+      "target": {
+        "url": "https://qa-playground-automation-testing.onrender.com/products/1"
+      },
+      "objective": {
+        "description": "Use one guest cart and a separate guest control. Add the Wireless Mouse to the first cart, read it, update quantity to two, reload, and remove the item. Perform no checkout, order placement, registration or account mutation.",
+        "expected_outcomes": [
+          "Adding one Wireless Mouse yields a 19.99 subtotal in the shopper cart.",
+          "The guest cart displays the added Wireless Mouse.",
+          "Updating quantity to two changes the subtotal to 39.98.",
+          "The updated quantity and subtotal persist after reload.",
+          "The independent guest context has an empty cart.",
+          "Removing the only item restores the empty cart."
+        ],
+        "test_data": {
+          "quantity_two": "2"
+        }
+      },
+      "sessions": [
+        "shopper",
+        "guest"
+      ],
+      "allow_submit": true
+    },
+    "browser_plan": {
+      "request": {
+        "target": {
+          "url": "https://qa-playground-automation-testing.onrender.com/products/1"
+        },
+        "objective": {
+          "description": "Use one guest cart and a separate guest control. Add the Wireless Mouse to the first cart, read it, update quantity to two, reload, and remove the item. Perform no checkout, order placement, registration or account mutation.",
+          "expected_outcomes": [
+            "Adding one Wireless Mouse yields a 19.99 subtotal in the shopper cart.",
+            "The guest cart displays the added Wireless Mouse.",
+            "Updating quantity to two changes the subtotal to 39.98.",
+            "The updated quantity and subtotal persist after reload.",
+            "The independent guest context has an empty cart.",
+            "Removing the only item restores the empty cart."
+          ],
+          "test_data": {
+            "quantity_two": "2"
+          }
+        },
+        "sessions": [
+          "shopper",
+          "guest"
+        ],
+        "allow_submit": true
+      },
+      "steps": [
+        {
+          "id": "cart_add",
+          "goal": "On Wireless Mouse detail, submit Add to Cart once, then use the header Cart link. On /cart verify the mouse and 19.99 subtotal.",
+          "expected": "Subtotal: $19.99",
+          "actions": [
+            "submit",
+            "click",
+            "check"
+          ],
+          "gate": {
+            "field": "path",
+            "value": "/cart"
+          },
+          "session": "shopper"
+        },
+        {
+          "id": "cart_read",
+          "goal": "Verify this cart displays the Wireless Mouse item.",
+          "expected": "Wireless Mouse",
+          "actions": [
+            "check"
+          ],
+          "depends_on": [
+            "cart_add"
+          ],
+          "session": "shopper"
+        },
+        {
+          "id": "cart_update",
+          "goal": "Fill the cart item quantity using quantity_two and submit Update once. Verify the revised subtotal.",
+          "expected": "Subtotal: $39.98",
+          "actions": [
+            "fill",
+            "submit",
+            "check"
+          ],
+          "readiness": {
+            "after_action": "submit",
+            "timeout_ms": 5000,
+            "conditions": [
+              {
+                "kind": "loading_complete"
+              },
+              {
+                "kind": "stable_result",
+                "field": "visible_text",
+                "quiet_ms": 350
+              }
+            ],
+            "after_control": {
+              "name": "Update",
+              "role": "button"
+            }
+          },
+          "depends_on": [
+            "cart_add"
+          ],
+          "session": "shopper"
+        },
+        {
+          "id": "cart_reload",
+          "goal": "Reload the cart and verify the updated two-item subtotal persists.",
+          "expected": "Subtotal: $39.98",
+          "actions": [
+            "reload",
+            "check"
+          ],
+          "readiness": {
+            "after_action": "reload",
+            "timeout_ms": 5000,
+            "conditions": [
+              {
+                "kind": "loading_complete"
+              },
+              {
+                "kind": "stable_result",
+                "field": "visible_text",
+                "quiet_ms": 350
+              }
+            ]
+          },
+          "depends_on": [
+            "cart_update"
+          ],
+          "session": "shopper"
+        },
+        {
+          "id": "guest_cart_empty",
+          "goal": "In the separate guest control context, click the header Cart link and verify this cart is empty.",
+          "expected": "Your cart is empty.",
+          "actions": [
+            "click",
+            "check"
+          ],
+          "readiness": {
+            "after_action": "click",
+            "timeout_ms": 5000,
+            "conditions": [
+              {
+                "kind": "loading_complete"
+              },
+              {
+                "kind": "stable_result",
+                "field": "visible_text",
+                "quiet_ms": 350
+              }
+            ]
+          },
+          "session": "guest"
+        },
+        {
+          "id": "cart_remove",
+          "goal": "In the shopper cart use Remove once. Verify its empty state.",
+          "expected": "Your cart is empty.",
+          "actions": [
+            "submit",
+            "check"
+          ],
+          "readiness": {
+            "after_action": "submit",
+            "timeout_ms": 5000,
+            "conditions": [
+              {
+                "kind": "loading_complete"
+              },
+              {
+                "kind": "stable_result",
+                "field": "visible_text",
+                "quiet_ms": 350
+              }
+            ],
+            "after_control": {
+              "name": "Remove",
+              "role": "button"
+            }
+          },
+          "depends_on": [
+            "cart_add"
+          ],
+          "session": "shopper"
+        }
+      ],
+      "requirements": [
+        {
+          "id": "CRUD-01",
+          "outcome_index": 0,
+          "check_ids": [
+            "cart_add"
+          ]
+        },
+        {
+          "id": "CRUD-02",
+          "outcome_index": 1,
+          "check_ids": [
+            "cart_read"
+          ]
+        },
+        {
+          "id": "CRUD-03",
+          "outcome_index": 2,
+          "check_ids": [
+            "cart_update"
+          ]
+        },
+        {
+          "id": "CRUD-04",
+          "outcome_index": 3,
+          "check_ids": [
+            "cart_reload"
+          ]
+        },
+        {
+          "id": "CRUD-05",
+          "outcome_index": 4,
+          "check_ids": [
+            "guest_cart_empty"
+          ]
+        },
+        {
+          "id": "CRUD-06",
+          "outcome_index": 5,
+          "check_ids": [
+            "cart_remove"
+          ]
+        }
+      ]
+    },
+    "browser_credentials": {},
+    "max_actions": 60,
+    "max_seconds": 480,
+    "max_model_tokens": 45000,
+    "llm_provider": "groq",
+    "llm_model": "openai/gpt-oss-20b",
+    "llm_reasoning_effort": "low"
+  }
+]

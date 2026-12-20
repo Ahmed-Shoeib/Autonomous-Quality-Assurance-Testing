@@ -28,6 +28,7 @@ class FileStore:
     def __init__(self, runs_dir: Path, board: Blackboard, *, secret_values=()):
         self.board = board
         self.secret_values = secret_values
+        self.specialist_decisions = []
         self.folder = runs_dir / board.run_id
         self.folder.mkdir(parents=True)
         for name in EVIDENCE_DIRECTORIES:
@@ -49,6 +50,7 @@ class FileStore:
 
     def record_decision(self, decision: SpecialistDecisionTrace):
         self.append("specialist_decisions.jsonl", decision.model_dump(mode="json"))
+        self.specialist_decisions.append(decision)
 
     def save(self):
         path = self.folder / "shared_state.json"

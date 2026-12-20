@@ -50,6 +50,7 @@ function fillRequest(request) {
   $('generic-expected').value = request?.objective.expected_outcomes.join('\n') || '';
   $('generic-sessions').value = request?.sessions.join(', ') || 'default';
   $('generic-submit').checked = Boolean(request?.allow_submit);
+  $('generic-read-origins').value = (request?.browser_read_origins || []).join(', ');
   $('generic-data').value = JSON.stringify(request?.objective.test_data || {}, null, 2);
 }
 function addApiRow(check) {
@@ -60,6 +61,7 @@ function addApiRow(check) {
     field: check.field?.length ? JSON.stringify(check.field) : '',
     match: check.match || 'equals', session: check.session || '',
     depends_on: check.depends_on?.join(', ') || '',
+    after_browser_step: check.after_browser_step || '',
     response_contract: check.response_contract ? JSON.stringify(check.response_contract) : '',
   };
   for (const [name, value] of Object.entries(fields)) row.querySelector(`[data-api-field="${name}"]`).value = value;
@@ -107,6 +109,7 @@ function verificationProfile() {
     checks.push({id, layer:'api', path:get('path'), status, status_only:statusOnly,
       field, expected, match:get('match'), session:get('session') || null,
       ...(responseContract === null ? {} : {response_contract: responseContract}),
+      ...(get('after_browser_step') ? {after_browser_step: get('after_browser_step')} : {}),
       item:row.dataset.item === 'true', depends_on:get('depends_on').split(',').map(name => name.trim()).filter(Boolean)});
   }
   const position = new Map(verificationOrder.map((id, index) => [id, index]));
@@ -186,6 +189,7 @@ function browserRequest() {
     target: {url: projectForm.elements.app_url.value},
     sessions: $('generic-sessions').value.split(',').map(name => name.trim()).filter(Boolean),
     allow_submit: $('generic-submit').checked,
+    browser_read_origins: $('generic-read-origins').value.split(',').map(url => url.trim()).filter(Boolean),
     retain_fixture_data: previous?.retain_fixture_data ?? false,
     objective: {
       description: $('generic-objective').value.trim(),
@@ -262,7 +266,7 @@ $('validate-project').addEventListener('click', () => projectAction(async () => 
   try {
     const project = await saveProject();
     const result = await api(`/api/projects/${project.id}/validate`, 'POST', {});
-    notify(result.message);
+    notify([result.message, ...(result.warnings || [])].join(' '));
   } finally { button.textContent = 'Verify connections'; }
 }));
 const needsSave = () => !state.projectId || state.formDirty;
@@ -345,7 +349,7 @@ function renderAgents(snapshot) {
 function evidenceLinks(runId,refs){return `<div class="evidence-list">${(refs||[]).map(ref=>`<a href="/api/runs/${encodeURIComponent(runId)}/artifacts/${ref.split('/').map(encodeURIComponent).join('/')}" target="_blank" rel="noopener">${esc(ref)}</a>`).join('')}</div>`;}
 function renderEvents(snapshot){const events=(snapshot?.events||[]).filter(e=>state.filter==='all'||(e.proposal?.agent||e.agent)===state.filter);const key=JSON.stringify([events,state.filter]);if(key===state.eventKey)return;state.eventKey=key;const feed=$('activity-feed');const nearBottom=feed.scrollHeight-feed.scrollTop-feed.clientHeight<80;$('event-count').textContent=`${snapshot?.events?.length||0} events`;feed.innerHTML=events.length?events.map(event=>{const role=event.proposal?.agent||event.agent;const name=agents.find(a=>a[0]===role)?.[1]||'Run';const ok=event.result?.ok!==false&&event.kind!=='errors';const action=event.proposal?.tool?title(event.proposal.tool):title(event.event||event.error_type||'Event');const reason=event.proposal?.reason||event.message||(event.wait_seconds?`Retrying after ${event.wait_seconds.toFixed(1)} seconds`:'');const timeText=event.timestamp?new Date(event.timestamp).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'';return `<div class="event"><span class="event-symbol ${ok?'':'error'}">${icon(ok?'check':'close')}</span><div class="event-body"><div class="event-meta"><span class="event-agent">${esc(name)}</span><time>${esc(timeText)}</time></div><p><strong>${esc(action)}</strong>${event.result?' · '+(ok?'Executed':'Inconclusive'):''}</p>${reason?`<p>${esc(reason)}</p>`:''}${event.result?`<details><summary>View observation</summary><pre>${esc(JSON.stringify(event.result.observation,null,2))}</pre>${evidenceLinks(snapshot.run_id,event.result.evidence_refs)}</details>`:''}</div></div>`;}).join(''):'<div class="empty-state">No activity for this selection yet.</div>';if(nearBottom)feed.scrollTop=feed.scrollHeight;}
 document.querySelectorAll('[data-agent]').forEach(button=>button.addEventListener('click',()=>{state.filter=button.dataset.agent;document.querySelectorAll('[data-agent]').forEach(node=>node.classList.toggle('active',node===button));renderEvents(state.snapshot);}));
-function renderSnapshot(snapshot){state.snapshot=snapshot;const isLive=active();if(isLive)state.currentRunId=snapshot.run_id;else if(state.currentRunId===snapshot.run_id)state.currentRunId=null;$('run-state').textContent=title(snapshot.status);$('run-state').className='badge '+snapshot.status;$('run-meta').textContent=[snapshot.metadata?.project_name,snapshot.run_id].filter(Boolean).join(' · ')+(snapshot.metadata?.workflow==='authentication'?' / Authentication':'')+' · '+(snapshot.started_at?new Date(snapshot.started_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'Connecting');renderAgents(snapshot);renderEvents(snapshot);$('feed-status').textContent=isLive?'Connected':'Run ended';$('browser-url').textContent=snapshot.metadata?.app_url||currentProject()?.app_url||'Target browser';$('browser-live').classList.toggle('live',isLive&&Boolean(snapshot.frame));const hasFrame=Boolean(snapshot.frame);$('browser-frame').hidden=!hasFrame;$('browser-empty').hidden=hasFrame;$('frame-status').textContent=hasFrame?(isLive?'Live · ':'Last frame · ')+new Date(snapshot.frame.captured_at*1000).toLocaleTimeString():isLive?'Connecting to the browser…':'No browser frames captured';if(hasFrame&&state.lastFrame!==snapshot.frame.captured_at){state.lastFrame=snapshot.frame.captured_at;refreshFrame();}renderPointer();const checks=snapshot.assertions||[];const count=outcome=>checks.filter(c=>c.outcome===outcome).length;$('pass-count').textContent=count('PASS');$('fail-count').textContent=count('FAIL');$('blocked-count').textContent=count('BLOCKED')+count('INCONCLUSIVE');$('actions-used').textContent=format(snapshot.budgets.actions)+(snapshot.metadata?.limits?' / '+format(snapshot.metadata.limits.actions):'');$('tokens-used').textContent=format(snapshot.budgets.model_tokens);$('execution-mode').textContent={llm:'Autonomous agents',browser_llm:'Reviewed browser',baseline:'Fixed suite',random:'Random baseline'}[snapshot.mode]||'Connecting';$('check-list').innerHTML=checks.map(c=>`<div class="check-item ${esc(c.outcome)}">${icon(c.outcome==='PASS'?'check':c.outcome==='FAIL'?'close':'history')}<span>${esc(ruleLabels[c.rule_id]||title(c.rule_id))}</span><span class="badge ${esc(c.outcome)}">${esc(c.outcome)}</span></div>`).join('');$('result-subtitle').textContent=snapshot.stop_reason||(isLive?'Checks update as the agents collect evidence':'Evidence-backed checks across every layer');updateControls();}
+function renderSnapshot(snapshot){state.snapshot=snapshot;const isLive=active();if(isLive)state.currentRunId=snapshot.run_id;else if(state.currentRunId===snapshot.run_id)state.currentRunId=null;$('run-state').textContent=title(snapshot.status);$('run-state').className='badge '+snapshot.status;$('run-meta').textContent=[snapshot.metadata?.project_name,snapshot.run_id].filter(Boolean).join(' · ')+(snapshot.metadata?.workflow==='authentication'?' / Authentication':'')+' · '+(snapshot.started_at?new Date(snapshot.started_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'Connecting');renderAgents(snapshot);renderEvents(snapshot);$('feed-status').textContent=isLive?'Connected':'Run ended';$('browser-url').textContent=snapshot.metadata?.app_url||currentProject()?.app_url||'Target browser';$('browser-live').classList.toggle('live',isLive&&Boolean(snapshot.frame));const hasFrame=Boolean(snapshot.frame);$('browser-frame').hidden=!hasFrame;$('browser-empty').hidden=hasFrame;$('frame-status').textContent=hasFrame?(isLive?'Live · ':'Last frame · ')+new Date(snapshot.frame.captured_at*1000).toLocaleTimeString():isLive?'Connecting to the browser…':'No browser frames captured';if(hasFrame&&state.lastFrame!==snapshot.frame.captured_at){state.lastFrame=snapshot.frame.captured_at;refreshFrame();}renderPointer();const checks=snapshot.assertions||[];const count=outcome=>checks.filter(c=>c.outcome===outcome).length;$('pass-count').textContent=count('PASS');$('fail-count').textContent=count('FAIL');$('blocked-count').textContent=count('BLOCKED')+count('INCONCLUSIVE');$('actions-used').textContent=format((snapshot.budgets.actions || 0) + (snapshot.budgets.api_requests || 0) + (snapshot.budgets.database_reads || 0))+(snapshot.metadata?.limits?' / '+format(snapshot.metadata.limits.actions):'');$('tokens-used').textContent=format(snapshot.budgets.model_tokens);$('execution-mode').textContent={llm:'Autonomous agents',browser_llm:'Reviewed browser',baseline:'Fixed suite',random:'Random baseline'}[snapshot.mode]||'Connecting';$('check-list').innerHTML=checks.map(c=>`<div class="check-item ${esc(c.outcome)}">${icon(c.outcome==='PASS'?'check':c.outcome==='FAIL'?'close':'history')}<span>${esc(ruleLabels[c.rule_id]||title(c.rule_id))}</span><span class="badge ${esc(c.outcome)}">${esc(c.outcome)}</span></div>`).join('');$('result-subtitle').textContent=snapshot.stop_reason||(isLive?'Checks update as the agents collect evidence':'Evidence-backed checks across every layer');updateControls();}
 function renderPointer() {
   const image = $('browser-frame');
   const pointer = state.snapshot?.frame?.pointer;
@@ -439,8 +443,14 @@ async function showReport(runId) {
     ${evidenceLinks(runId, check.evidence_refs)}</div></details>`).join('');
   const issues = (report.issues || []).map(issue => `<li>${reportIssue(runId, issue)}</li>`).join('');
   const findings = (report.bug_candidates || []).map(bug => renderFinding(runId, bug)).join('');
-  const activity = agents.map(([role, name]) => `<div class="report-stat">
-    <strong>${format(report.agent_activity?.[role]?.executed_actions)}</strong><span>${esc(name)}</span></div>`).join('');
+  const activity = agents.map(([role, name]) => {
+    const info = report.agent_activity?.[role] || {};
+    const detail = info.inactivity_reason || (info.model_decisions === undefined
+      ? "Decision sources unavailable"
+      : `${format(info.accepted_model_decisions)} model choices applied · ${format(info.deterministic_operations)} deterministic operations`);
+    return `<div class="report-stat"><strong>${format(info.executed_actions)} tools</strong>
+      <span>${esc(name)}</span><span>${esc(detail)}</span></div>`;
+  }).join('');
   $('report-content').innerHTML = `
     <div class="report-meta"><span>Execution status · <strong>${esc(title(report.execution_status || 'NOT_RECORDED'))}</strong></span>
     <span>Objective outcome · <strong>${esc(title(report.objective_outcome || 'UNMAPPED'))}</strong></span>

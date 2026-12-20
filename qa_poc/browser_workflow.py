@@ -9,11 +9,12 @@ from uuid import uuid4
 from langchain.chat_models import init_chat_model
 from langchain_core.messages import HumanMessage, SystemMessage
 from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout
+from pydantic import ValidationError
 
 from .browser_actions import FunctionalBrowser, RecoverableAction, UncertainSubmission
 from .config import ModelBrowserSettings, model_api_key
 from .contracts import Capability, IssueCategory, RunIssue, SpecialistDecisionTrace
-from .deep_verification import (ApiEvidenceChoice, DiagnosisChoice, Support, authentication_prerequisites,
+from .deep_verification import (ApiEvidenceChoice, DiagnosisChoice, Support, action_budget_used, authentication_prerequisites,
                                 compile_reviewed_plan, read_connections)
 from .evaluators import EvidenceUnavailable, browser_value, matches, observation_ready, save_evidence
 from .live_browser import BrowserPresenter
@@ -26,16 +27,34 @@ from .storage import FileStore, redact
 from .workflow_contracts import BrowserAction, ReviewedWorkflow, WorkflowDraft
 
 
-PLANNER = """Build a short plan for ordinary functional QA on a tester-controlled website.
-Each step has a goal, an explicit observable assertion (title, visible text or URL), an expected
-literal, one named session, actions and optional dependencies on earlier check IDs. Treat navigation,
-filling, selecting and submitting as actions in a verification step, not separate steps unless the
-tester supplied an expected outcome for each. For one expected outcome return exactly one step.
-Every actions list must include check.
+STEP_ACTION_LIMIT = 12
+NO_PROGRESS_LIMIT = 5
+
+
+PLANNER = """Build a reviewable plan for the supplied functional QA scope.
+Map every provided expected outcome by zero-based outcome_index to the checks that prove it.
+Coverage entries use id, outcome_index and check_ids, or an unsupported_reason if inputs are missing.
+A broad outcome can require several checks. A simple observation may need one.
+For multi-step objectives, cover the requested behavior changes, positive and negative cases,
+and persistence where the supplied expectations and inputs support them. Prefer behavioral evidence
+after the relevant interaction over page-load, title, or URL-only checks.
+Use separate sessions for independent scenarios when explicitly supplied. Do not add account,
+API, database, or negative-test inputs. A reviewer must approve expansions separately.
+Each step has a goal, an observable assertion, expected literal evidence, a named session,
+actions, and only the dependencies that must pass for this step to be meaningful.
+Every actions list must include check. Use check-only steps for observations that require no action.
+For visible_control set match to equals and omit wait. For a check-only step use readiness on entry
+without an after_action. For action-triggered readiness include the trigger in actions.
+Add dependencies only for actual prerequisites. A conclusive mismatch in one assertion must not
+prevent a separate check whose prerequisites still hold.
+When an expected outcome explicitly follows an action such as reload or submit, use a reviewed
+readiness trigger for that action so pre-existing evidence cannot satisfy the assertion.
 For an explicitly requested structured readiness check, use readiness conditions and an approved
 trigger action when an interaction starts the wait. Keep the passing value in the assertion.
 Do not include a legacy gate or wait action in the same step. A table projection uses reviewed
-column names and exact expected rows.
+column names and exact expected rows. For several separate literal visible-text fragments use
+contains_all, or in_order if their order is an expected outcome. Use a list of strings and structured
+readiness when needed.
 Do not invent business expectations. Use the tester's expected outcomes. Include check in actions.
 For login steps set needs_login. Include submit for every form or JavaScript login submission,
 including buttons labelled Continue. Use separate dependent steps for multiple submissions.
@@ -58,7 +77,8 @@ def structured_model(cfg, schema):
         raise ValueError("Configure a local model credential before requesting a model run")
     os.environ["LANGSMITH_TRACING"] = "false"
     os.environ["LANGCHAIN_TRACING_V2"] = "false"
-    options = dict(api_key=model_api_key(cfg), temperature=0, max_tokens=1200,
+    completion_limit = min(3500 if schema is WorkflowDraft else 1200, cfg.max_model_tokens)
+    options = dict(api_key=model_api_key(cfg), temperature=0, max_tokens=completion_limit,
                    timeout=min(30, cfg.max_seconds), max_retries=0)
     if cfg.llm_base_url:
         options["base_url"] = cfg.llm_base_url.rstrip("/").removesuffix("/openai/v1") if cfg.llm_provider == "groq" else cfg.llm_base_url
@@ -73,34 +93,78 @@ def structured_model(cfg, schema):
 def retry_settings(cfg):
     return {"provider": cfg.llm_provider, "model": cfg.llm_model,
             "retries": cfg.llm_rate_limit_retries, "max_retry_wait_seconds": cfg.llm_max_retry_wait_seconds,
-            "sdk_retries": 0, "reasoning_effort": cfg.llm_reasoning_effort, "max_seconds": cfg.max_seconds, "max_model_tokens": cfg.max_model_tokens}
+            "sdk_retries": 0, "reasoning_effort": cfg.llm_reasoning_effort,
+            "max_actions": cfg.max_actions, "max_seconds": cfg.max_seconds,
+            "max_model_tokens": cfg.max_model_tokens, "step_action_limit": STEP_ACTION_LIMIT,
+            "no_progress_limit": NO_PROGRESS_LIMIT}
 
 
-def draft_workflow(cfg, request, output: Path | None = None):
+def draft_workflow(cfg, request, output: Path | None = None, *, trace_path: Path | None = None):
     """Save a draft for review. This stage does not open a browser."""
     context = request.model_dump(mode="json", exclude={"objective": {"test_data"}})
     context["data_keys"] = sorted(request.objective.test_data)
     store = SimpleNamespace(append=lambda _, event: trace["provider_events"].append(event))
     trace = {**retry_settings(cfg), "provider_events": []}
     state = SimpleNamespace(store=store, deadline=time.monotonic() + cfg.max_seconds)
+    prompt = [SystemMessage(content=PLANNER), HumanMessage(content=json.dumps(context))]
+    trace["attempts"] = []
+    tokens_used = 0
     try:
         model = structured_model(cfg, WorkflowDraft)
-        response = invoke_with_backoff(model, [SystemMessage(content=PLANNER),
-                                      HumanMessage(content=json.dumps(context))], cfg, state, "planner")
-        draft = response["parsed"]
-        if draft is None:
-            raise ValueError("Model returned no valid plan")
-        trace["draft_steps"] = redact(draft.model_dump(mode="json")["steps"], request.objective.test_data.values())
-        plan = ReviewedWorkflow(request=request, steps=draft.steps)
-        if output is not None:
-            output.write_text(plan.model_dump_json(indent=2) + "\n", encoding="utf-8")
-        raw = response["raw"]
-        trace["tool_call_ids"] = [call["id"] for call in raw.tool_calls]
-        trace["usage"] = raw.usage_metadata
-        return plan
+        for attempt in range(2):
+            if time.monotonic() >= state.deadline:
+                raise ValueError("Draft deadline reached")
+            response = invoke_with_backoff(model, prompt, cfg, state, "planner")
+            raw = response["raw"]
+            usage = raw.usage_metadata or {}
+            tokens_used += usage.get("total_tokens", cfg.max_model_tokens)
+            diagnostic = {"tool_call_ids": [call["id"] for call in raw.tool_calls],
+                          "invalid_tool_call_count": len(getattr(raw, "invalid_tool_calls", [])),
+                          "finish_reason": raw.response_metadata.get("finish_reason"),
+                          "usage": usage}
+            trace["attempts"].append(diagnostic)
+            trace.update(diagnostic)
+            error = response.get("parsing_error")
+            draft = response["parsed"]
+            if draft is not None:
+                try:
+                    steps = [step.model_copy(update={"actions": list(dict.fromkeys(step.actions))})
+                             for step in draft.steps]
+                    plan = ReviewedWorkflow(request=request, steps=steps, requirements=draft.requirements)
+                    compile_reviewed_plan(plan)
+                except ValueError as exc:
+                    error = exc
+                else:
+                    trace["draft_steps"] = redact(draft.model_dump(mode="json")["steps"],
+                                                 request.objective.test_data.values())
+                    trace["coverage_mapping"] = "provided" if plan.requirements is not None else "review_required"
+                    if output is not None:
+                        output.write_text(plan.model_dump_json(indent=2) + "\n", encoding="utf-8")
+                    return plan
+            diagnostic["parse_error_type"] = type(error).__name__ if error is not None else "MissingPlan"
+            errors = [{"field": ".".join(str(part) for part in item["loc"])[:120], "type": item["type"],
+                       # Browser-step validators return fixed messages that describe the contract.
+                       **({"constraint": item["msg"][:180]} if item["loc"][:1] == ("steps",)
+                          and item["type"] == "value_error" else {})}
+                      for item in error.errors(include_input=False, include_context=False)[:8]
+                      ] if isinstance(error, ValidationError) else []
+            diagnostic["validation_errors"] = redact(errors, request.objective.test_data.values())
+            trace["parse_error_type"] = diagnostic["parse_error_type"]
+            # Reserve another full response and estimated input. Unknown prior usage prevents retrying.
+            repair = {"validation_errors": diagnostic["validation_errors"],
+                      "instruction": "Regenerate the complete plan using the exact schema and only the supplied scope."}
+            correction = HumanMessage(content=json.dumps(repair))
+            estimate = max(usage.get("input_tokens", 0),
+                           (sum(len(message.content) for message in prompt) + len(correction.content)) // 3)
+            if attempt or tokens_used + estimate + min(3500, cfg.max_model_tokens) > cfg.max_model_tokens:
+                break
+            prompt.append(correction)
+        raise ValueError("Model returned no valid plan")
     finally:
-        if output is not None:
-            output.with_suffix(output.suffix + ".trace.json").write_text(json.dumps(trace, indent=2), encoding="utf-8")
+        if trace_path is None and output is not None:
+            trace_path = output.with_suffix(output.suffix + ".trace.json")
+        if trace_path is not None:
+            trace_path.write_text(json.dumps(trace, indent=2), encoding="utf-8")
 
 
 class ModelActions:
@@ -127,7 +191,12 @@ class ModelActions:
                 raise BudgetExpired("Configure a local model credential before requesting a model run",
                                     category=IssueCategory.CONFIGURATION_ENVIRONMENT, code="model_credential_missing")
             self.model = structured_model(self.cfg, BrowserAction)
-        encoded = json.dumps(self.with_context(role, payload))
+        observation = payload["observation"]
+        controls = [{key: value for key, value in control.items()
+                     if value is not None and value != "" and value != [] and (key != "disabled" or value)}
+                    for control in observation["controls"]]
+        context = {**payload, "observation": {**observation, "controls": controls}}
+        encoded = json.dumps(self.with_context(role, context), ensure_ascii=False, separators=(",", ":"))
         estimate = len(encoded) // 3 + 1600
         board = browser.board
         if board.budgets["model_tokens"] + estimate > self.cfg.max_model_tokens:
@@ -156,7 +225,19 @@ class ModelActions:
         return self.choose_followup(browser, "diagnosis", DiagnosisChoice, "check_id", {"options": options},
             "Prioritize one approved read-only replay likely to clarify the observed behavior.")
 
-    def choose_followup(self, browser, role, schema, field, context, instruction):
+    def choose_checkpoint_api(self, browser, trigger, options):
+        return self.choose_followup(browser, "api_explorer", DiagnosisChoice, "check_id",
+            {"browser_checkpoint": trigger, "options": options},
+            "Prioritize one reviewed API check at this checkpoint. All mandatory checks still run. Choose an offered ID.",
+            trace_key="requested_checkpoint_check")
+
+    def choose_correlation(self, browser, trigger, options):
+        return self.choose_followup(browser, "diagnosis", DiagnosisChoice, "check_id",
+            {"failed_check": trigger, "options": options},
+            "Choose the related layer check most useful to investigate the observed mismatch first. Choose an offered ID.",
+            trace_key="requested_correlation_check")
+
+    def choose_followup(self, browser, role, schema, field, context, instruction, *, trace_key=None):
         payload = json.dumps(self.with_context(role, context))
         estimate = len(payload) // 3 + 1600
         if browser.board.budgets["model_tokens"] + estimate > self.cfg.max_model_tokens:
@@ -182,7 +263,7 @@ class ModelActions:
         call_id = calls[0]["id"] if len(calls) == 1 else None
         requested = getattr(decision, field) if decision else None
         browser.store.append("model_messages.jsonl", {"role": role, "tool_call_id": call_id,
-                             ("selected_read" if role == "api_explorer" else "requested_replay"): requested,
+                             (trace_key or ("selected_read" if role == "api_explorer" else "requested_replay")): requested,
                              "usage": usage})
         if requested in {option[field] for option in context["options"]}:
             self.remember(role, requested)
@@ -231,7 +312,8 @@ def _check_value(browser, step, action_id, ref, data):
     try:
         actual = browser_value(step, data)
     except EvidenceUnavailable as error:
-        code = "control_evidence_unavailable" if step.field == "visible_control" else "table_evidence_unavailable"
+        code = {"visible_control": "control_evidence_unavailable", "table_rows": "table_evidence_unavailable",
+                "visible_text": "text_evidence_unavailable"}[step.field]
         return _unresolved(browser, step, str(error), code, ref)
     _verify_observation(browser, step, action_id, ref, actual)
     return ""
@@ -277,18 +359,26 @@ def execute_step(browser, plan, step, chooser):
 
     browser.session(step.session)
     if step.readiness and step.readiness.after_action is None:
-        if browser.board.budgets["actions"] >= browser.config.max_actions:
+        if action_budget_used(browser.board) >= browser.config.max_actions:
             raise BudgetExpired("Browser action budget exhausted")
         return _reviewed_wait(browser, step, None)
+    if browser.board.mode == "browser_llm" and step.actions == ["check"] and step.gate is None:
+        browser.check_stop()
+        if action_budget_used(browser.board) >= browser.config.max_actions:
+            raise BudgetExpired("Browser action budget exhausted")
+        action_id = f"action_{browser.board.budgets['actions'] + 1:04d}"
+        data, ref = _save_observation(browser, browser.inspect(step), action_id)
+        browser.board.budgets["actions"] += 1
+        return _check_value(browser, step, action_id, ref, data)
     last_feedback = ""
     previous = None
     repeated = 0
     submitted = False
     progressed = rejected = waited = False
     # A bounded action window is separate from the global action and token budgets.
-    for _ in range(12):
+    for _ in range(STEP_ACTION_LIMIT):
         browser.check_stop()
-        if browser.board.budgets["actions"] >= browser.config.max_actions:
+        if action_budget_used(browser.board) >= browser.config.max_actions:
             raise BudgetExpired("Browser action budget exhausted")
         current = browser.inspect(step)
         action_id = f"action_{browser.board.budgets['actions'] + 1:04d}"
@@ -301,12 +391,12 @@ def execute_step(browser, plan, step, chooser):
         # Once an action has produced the expected evidence, a rejected or
         # stalled follow-up need not prevent deterministic verification.
         if ready and (step.gate is not None and waited or
-                      step.field not in {"table_rows", "visible_control"} and progressed and (rejected or repeated >= 5)
+                      step.field not in {"table_rows", "visible_control"} and progressed and (rejected or repeated >= NO_PROGRESS_LIMIT)
                       and _matches(step, data[step.field])):
             browser.board.budgets["actions"] += 1
             _verify_observation(browser, step, action_id, ref, data[step.field])
             return ""
-        if repeated >= 5:
+        if repeated >= NO_PROGRESS_LIMIT:
             if step.readiness:
                 return _unresolved(browser, step, "Reviewed readiness trigger was not reached",
                                    "readiness_trigger_missing", ref, elapsed_ms=0, unmet=["approved_trigger"])
@@ -320,6 +410,13 @@ def execute_step(browser, plan, step, chooser):
         payload = {"ready_to_check": ready, "readiness_gate": step.gate.model_dump() if step.gate else None, "role": role, "step_id": step.id, "step": step.goal, "expected": step.expected, "field": step.field,
                    "match": step.match, "actions": permitted, "observation": data, "last_result": last_feedback,
                    "data_keys": sorted(set(plan.request.objective.test_data) | credentials.keys())}
+        shared = [check for check in browser.board.assertions.values()
+                  if browser.deep is not None and check.rule_id in browser.deep.processed_checks][-6:]
+        if shared:
+            payload["checkpoint_evidence"] = [
+                {"check_id": check.rule_id, "layer": check.workflow_id, "outcome": check.outcome.value}
+                for check in shared
+            ]
         action, call_id = chooser.choose(browser, role, payload)
         operation = action.action if action else None
         source = ("model" if isinstance(chooser, ModelActions) else
@@ -327,7 +424,8 @@ def execute_step(browser, plan, step, chooser):
         browser.store.record_decision(SpecialistDecisionTrace(
             role=role, check_id=step.id, action_id=action_id, source=source, allowed_operations=permitted,
             requested_operation=operation, selected_operation=operation if operation in permitted else None,
-            provider_call_id=call_id if source == "model" else None, evidence_refs=[ref]))
+            provider_call_id=call_id if source == "model" else None,
+            evidence_refs=list(dict.fromkeys([ref, *(item for check in shared for item in check.evidence_refs)]))))
         browser.board.budgets["actions"] += 1
         control = next((item for item in data["controls"] if action and item["ref"] == action.ref), None)
         wrong_submit = action and action.action == "click" and control and control["input_type"] == "submit"
@@ -381,7 +479,7 @@ def execute_step(browser, plan, step, chooser):
             trigger = {"action": action.action, "control": (
                 {key: control[key] for key in ("label", "role")} if control else None), "action_id": action_id}
             if step.readiness and valid_trigger(step.readiness, trigger):
-                if browser.board.budgets["actions"] >= browser.config.max_actions:
+                if action_budget_used(browser.board) >= browser.config.max_actions:
                     _unresolved(browser, step, "Browser action budget exhausted before readiness verification",
                                 "readiness_action_budget", ref, elapsed_ms=0, unmet=["readiness_window"])
                     raise BudgetExpired("Browser action budget exhausted")
@@ -389,7 +487,8 @@ def execute_step(browser, plan, step, chooser):
     if step.readiness:
         return _unresolved(browser, step, "Per-step action budget exhausted before the readiness trigger",
                            "readiness_trigger_missing", ref, elapsed_ms=0, unmet=["approved_trigger"])
-    return "Per-step action budget exhausted"
+    return _unresolved(browser, step, "Per-step action budget exhausted", "step_action_budget_exhausted", ref,
+                       category=IssueCategory.AGENT_EXECUTION)
 
 
 def execute_workflow(browser, plan, chooser):
@@ -404,6 +503,8 @@ def execute_workflow(browser, plan, chooser):
                 browser.deep.finish_session_audits(step, audit_keys)
         finally:
             audit_keys.clear()
+        if browser.deep is not None:
+            browser.deep.checkpoint(step)
         if reason:
             reasons.append(f"{step.id}: {reason}")
             if step.id not in browser.board.assertions:
@@ -446,13 +547,16 @@ def run_reviewed_workflow(cfg: ModelBrowserSettings, plan: ReviewedWorkflow, *, 
         store.write("model_settings.json", settings)
     def make_browser():
         browser = FunctionalBrowser(cfg, plan.request.target, board, store, plan.request.sessions, credentials,
-                                    retain_fixture_data=plan.request.retain_fixture_data)
+                                    retain_fixture_data=plan.request.retain_fixture_data,
+                                    browser_read_origins=plan.request.browser_read_origins)
         if live_stream_dir is not None:
             browser.presenter = BrowserPresenter(cfg, stream_dir=live_stream_dir)
         if verification is not None:
             browser.deep = Support(browser, verification, token, db_url,
                                    auth=authentication_prerequisites(plan, assertions, verification),
-                                   select_evidence=chooser.choose_api_evidence if live else None)
+                                   select_evidence=chooser.choose_api_evidence if live else None,
+                                   select_checkpoint=chooser.choose_checkpoint_api if live else None,
+                                   select_correlation=chooser.choose_correlation if live else None)
         return browser
 
     def execute(browser):

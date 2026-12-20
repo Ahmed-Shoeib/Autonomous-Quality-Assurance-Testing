@@ -23,6 +23,17 @@ def value_at(data, path):
 def matches(expected, actual, comparator):
     if comparator == "contains":
         return isinstance(expected, str) and isinstance(actual, str) and expected in actual
+    if comparator in {"contains_all", "in_order"}:
+        if not isinstance(actual, str) or not isinstance(expected, list) or not expected:
+            return False
+        position = 0
+        for fragment in expected:
+            index = actual.find(fragment, position)
+            if index < 0:
+                return False
+            if comparator == "in_order":
+                position = index + len(fragment)
+        return True
     if type(expected) is not type(actual):
         return False
     if isinstance(expected, list):
@@ -53,7 +64,12 @@ def browser_value(step, data):
             raise EvidenceUnavailable("Control observations were truncated")
         return ""
     if step.field != "table_rows":
-        return data[step.field]
+        actual = data[step.field]
+        if (step.match in {"contains_all", "in_order"}
+                and "visible_text" in data.get("truncated_projections", [])
+                and not matches(step.expected, actual, step.match)):
+            raise EvidenceUnavailable("The visible text was truncated before all fragments could be verified")
+        return actual
     table = data.get("table")
     if not table or table["state"] != "complete" or table["columns"] != step.table.columns:
         raise EvidenceUnavailable("A complete, unambiguous table projection is required")

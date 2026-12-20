@@ -1,4 +1,4 @@
-from .contracts import CoverageOutcome, IssueCategory, RequirementCoverage, RequirementResult, RunIssue
+from .contracts import Capability, CoverageOutcome, IssueCategory, RequirementCoverage, RequirementResult, RunIssue
 from .schemas import Check, Outcome
 
 
@@ -33,6 +33,37 @@ def summarize_coverage(board, known_evidence):
             check_ids=mapping.check_ids, reason=mapping.unsupported_reason, outcome=outcome))
     objective = next(status for status in priority if any(row.outcome == status for row in results))
     return RequirementCoverage(status="mapped", requirements=results), objective
+
+
+def specialist_activity(board, store, role):
+    events = [event for event in board.action_history if event["proposal"]["agent"] == role]
+    decisions = [decision for decision in getattr(store, "specialist_decisions", ()) if decision.role == role]
+    model = [decision for decision in decisions if decision.source == "model" and decision.provider_call_id]
+    fixed = [decision for decision in decisions if decision.source == "deterministic" and decision.selected_operation]
+    activity = {**board.agent_status.get(role, {}), "executed_actions": len(events),
+        "successful_actions": sum(event["result"]["ok"] for event in events),
+        "model_decisions": len(model), "accepted_model_decisions": sum(bool(decision.selected_operation) for decision in model),
+        "deterministic_operations": len(fixed), "check_ids": list(dict.fromkeys(
+            [decision.check_id for decision in decisions] + [event["proposal"]["goal_id"] for event in events])),
+        "evidence_refs": list(dict.fromkeys(
+            [ref for decision in decisions for ref in decision.evidence_refs]
+            + [ref for event in events for ref in event["result"]["evidence_refs"]]))}
+    if events or model or fixed:
+        return activity
+    specs = list(board.assertion_specs.values())
+    if role == "api_explorer" and not any(spec.workflow_id == "api" for spec in specs):
+        reason = "No reviewed independent API checks"
+    elif role == "auth_db_explorer" and not any(
+        spec.required_capabilities & {Capability.AUTHENTICATION, Capability.DATABASE} for spec in specs
+    ):
+        reason = "No reviewed sign-in flow or database checks"
+    elif role == "diagnosis" and not board.failures:
+        reason = "No assertion mismatch eligible for investigation"
+    elif role == "ui_explorer" and not any(spec.workflow_id == "browser" for spec in specs):
+        reason = "No reviewed browser interactions"
+    else:
+        reason = "No eligible operation executed; see check status and stopping issues"
+    return {**activity, "inactivity_reason": reason}
 
 
 def report(board, store, cleanup):
@@ -103,9 +134,7 @@ def report(board, store, cleanup):
         "assertions": [c.model_dump(mode="json") for c in board.assertions.values()],
         "bug_candidates": bugs, "budgets_used": board.budgets, "cleanup": cleanup,
         "agent_reviews": board.agent_reviews,
-        "agent_activity": {role: {**board.agent_status.get(role, {}),
-            "executed_actions": sum(e["proposal"]["agent"] == role for e in board.action_history),
-            "successful_actions": sum(e["proposal"]["agent"] == role and e["result"]["ok"] for e in board.action_history)}
+        "agent_activity": {role: specialist_activity(board, store, role)
             for role in ("ui_explorer", "api_explorer", "auth_db_explorer", "diagnosis")},
         "limitations": ["Deterministic baseline cannot establish autonomous model behavior"] if board.mode not in {"llm", "browser_llm"} else ["Bounded exploration does not prove universal correctness"]}
     store.write("assertions.json", data["assertions"])

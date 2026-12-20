@@ -1,6 +1,8 @@
 """Semantic observation and actions for approved functional workflows."""
 import time
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
+
+import httpx
 
 from playwright.sync_api import Error, TimeoutError
 
@@ -107,7 +109,7 @@ class UncertainSubmission(RuntimeError):
 
 
 class FunctionalBrowser(BrowserAdapter):
-    def __init__(self, config, target, board, store, session_names, credentials, *, retain_fixture_data=False):
+    def __init__(self, config, target, board, store, session_names, credentials, *, retain_fixture_data=False, browser_read_origins=()):
         super().__init__(config, target, board, store)
         self.session_names = session_names
         self.credentials = credentials
@@ -130,6 +132,8 @@ class FunctionalBrowser(BrowserAdapter):
         self.document_read_timed_out = False
         self.deadline = time.monotonic() + config.max_seconds
         self.allowed_origin = origin(target.url)
+        self.browser_read_origins = {origin(url) for url in browser_read_origins}
+        self.reported_external_reads = set()
 
     def check_stop(self):
         if self.config.stop_file and self.config.stop_file.exists():
@@ -181,7 +185,7 @@ class FunctionalBrowser(BrowserAdapter):
     def route_request(self, route):
         request = route.request
         if origin(request.url) != self.allowed_origin:
-            route.abort()
+            self.route_external_read(route)
             return
         options = {}
         if request.method == "POST":
@@ -220,6 +224,52 @@ class FunctionalBrowser(BrowserAdapter):
                 route.fulfill(response=response)
         finally:
             response.dispose()
+
+    def route_external_read(self, route):
+        request = route.request
+        url = urlsplit(request.url)
+        dependency = origin(request.url)
+        if request.resource_type not in {"fetch", "xhr"} or request.method not in {"GET", "HEAD"}:
+            route.abort()
+            return
+        if dependency not in self.browser_read_origins or url.username is not None or url.password is not None:
+            self.record_external_read("browser_read_origin_blocked", url)
+            route.abort()
+            return
+        # These reviewed dependencies provide public data. The independent client
+        # never forwards browser cookies, credentials, or referrers.
+        headers = {name: value for name, value in request.headers.items() if name in {"origin", "accept"}}
+        try:
+            with httpx.stream(request.method, request.url, headers=headers,
+                              timeout=self.timeout(12) / 1000, follow_redirects=False) as response:
+                if response.is_redirect:
+                    self.record_external_read("browser_read_redirect_blocked", url)
+                    route.abort()
+                    return
+                body = bytearray()
+                for chunk in response.iter_bytes(chunk_size=65536):
+                    self.check_stop()
+                    body.extend(chunk)
+                    if len(body) > 2_000_000:
+                        self.record_external_read("browser_read_response_limit", url)
+                        route.abort()
+                        return
+                response_headers = {name: value for name, value in response.headers.items()
+                                    if name in {"content-type", "access-control-allow-origin",
+                                                "access-control-expose-headers"}}
+                route.fulfill(status=response.status_code, headers=response_headers, body=bytes(body))
+                self.record_external_read("browser_read_response", url, response.status_code)
+        except (httpx.HTTPError, BudgetExpired):
+            self.record_external_read("browser_read_transport_failed", url)
+            route.abort()
+
+    def record_external_read(self, event, url, status=None):
+        scheme, host, port = origin(url.geturl())
+        key = (event, scheme, host, port, status)
+        if key not in self.reported_external_reads and len(self.reported_external_reads) < 32:
+            self.reported_external_reads.add(key)
+            self.store.append("browser_events.jsonl", {"event": event, "scheme": scheme,
+                                                       "host": host, "port": port, "status": status})
 
     def session(self, name):
         self.active = name
@@ -261,7 +311,8 @@ class FunctionalBrowser(BrowserAdapter):
             self.presenter.preview(self.page, self.active, self.deadline - time.monotonic())
         table = step.table if step else None
         previous, self.snapshot = self.snapshot, self.page.evaluate_handle(OBSERVE, {
-            "readiness": bool(step and (step.readiness or step.field == "visible_control")),
+            "readiness": bool(step and (step.readiness or step.field == "visible_control"
+                                         or step.match in {"contains_all", "in_order"})),
             "table": table.model_dump() if table else None,
         })
         if previous:

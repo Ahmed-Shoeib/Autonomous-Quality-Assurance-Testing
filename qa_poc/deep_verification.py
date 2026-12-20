@@ -23,6 +23,10 @@ from .source_verification import SourceVerifier
 RESOURCE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
+def action_budget_used(board):
+    return sum(board.budgets.get(name, 0) for name in ("actions", "api_requests", "database_reads"))
+
+
 class ApiEvidenceChoice(Contract):
     read_id: CheckId
 
@@ -54,12 +58,20 @@ def authentication_prerequisites(workflow, plan, profile):
 
 
 def extend_plan(plan, profile):
-    assertions = [*plan.assertions]
+    checkpoints = {spec.rule_id: [] for spec in plan.assertions}
+    deferred = []
     for check in profile.checks:
+        if check.after_browser_step is not None and check.after_browser_step not in checkpoints:
+            raise ValueError("Verification checkpoint must name a reviewed browser step")
         expected = check.status if isinstance(check, ApiCheck) and check.status_only else check.expected
-        assertions.append(AssertionSpec(rule_id=check.id, workflow_id=check.layer, expected=expected,
-                                        depends_on=check.depends_on,
-                                        required_capabilities={Capability(check.layer)}))
+        spec = AssertionSpec(rule_id=check.id, workflow_id=check.layer, expected=expected,
+                             depends_on=check.depends_on, required_capabilities={Capability(check.layer)})
+        if check.after_browser_step is None:
+            deferred.append(spec)
+        else:
+            checkpoints[check.after_browser_step].append(spec)
+    assertions = [spec for browser_step in plan.assertions
+                  for spec in (browser_step, *checkpoints[browser_step.rule_id])] + deferred
     result = TestPlan(objective=plan.objective, assertions=assertions)
     if profile.source and not profile.source.hints.keys() <= {spec.rule_id for spec in assertions}:
         raise ValueError("Source hints must reference configured assertions")
@@ -81,7 +93,13 @@ def compile_reviewed_plan(workflow, profile=None):
                     or not login.needs_login or logout.needs_login or "submit" not in logout.actions
                     or login.id not in logout.depends_on):
                 raise ValueError("Session audit needs a reviewed login and dependent logout submission in the same session")
-    return TestPlan(objective=plan.objective, assertions=plan.assertions, requirements=workflow.requirements)
+    verification_deps = {step.id: step.requires_verification for step in workflow.steps if step.requires_verification}
+    approved_checks = {check.id for check in profile.checks} if profile else set()
+    if any(set(ids) - approved_checks for ids in verification_deps.values()):
+        raise ValueError("Browser verification dependencies must name approved verification checks")
+    specs = [spec.model_copy(update={"depends_on": spec.depends_on + verification_deps[spec.rule_id]})
+             if spec.rule_id in verification_deps else spec for spec in plan.assertions]
+    return TestPlan(objective=plan.objective, assertions=specs, requirements=workflow.requirements)
 
 
 def read_connections(profile):
@@ -89,7 +107,7 @@ def read_connections(profile):
 
 
 class Support:
-    def __init__(self, browser, profile, token, db_url, *, auth=None, select_evidence=None):
+    def __init__(self, browser, profile, token, db_url, *, auth=None, select_evidence=None, select_checkpoint=None, select_correlation=None):
         self.browser = browser
         self.profile = profile
         self.board, self.store = browser.board, browser.store
@@ -103,7 +121,11 @@ class Support:
         self.db_url = db_url
         self.auth = auth or {}
         self.select_evidence = select_evidence
+        self.select_checkpoint = select_checkpoint
+        self.select_correlation = select_correlation
         self.guard_reads = False
+        self.processed_checks = set()
+        self.last_discovered_submission_count = 0
         self.openapi = {}
         self.session_audits = {}
         self.audit_checks = [check for check in profile.checks if isinstance(check, DatabaseCheck) and check.session_audit]
@@ -158,9 +180,8 @@ class Support:
 
     def guard_request(self):
         self.browser.check_stop()
-        budgets = self.board.budgets
-        if budgets["actions"] + budgets.get("api_requests", 0) >= self.browser.config.max_actions:
-            raise BudgetExpired("Run action budget exhausted before API request", code="action_budget_exhausted")
+        if action_budget_used(self.board) >= self.browser.config.max_actions:
+            raise BudgetExpired("Run action budget exhausted before verification read", code="action_budget_exhausted")
 
     def fetch(self, path, *, session=None, read_body=True, **kwargs):
         if self.client is None:
@@ -327,7 +348,9 @@ class Support:
         return ("zero", "one", "multiple")[len(rows)]
 
     def database_rows(self, check, key):
-        self.browser.check_stop()
+        self.guard_request()
+        budgets = self.board.budgets
+        budgets["database_reads"] = budgets.get("database_reads", 0) + 1
         # Identifiers are validated at profile loading. Values are always bound.
         projection = "1" if check.row_count else f'"{check.column}"'
         statement = text(f'SELECT {projection} FROM "{check.schema_name}"."{check.table}" '
@@ -399,6 +422,100 @@ class Support:
             return "SESSION_STORE_ROW_REMOVED"
         return "NOT_VERIFIED"
 
+    def checkpoint(self, step):
+        checks = [check for check in self.profile.checks if check.after_browser_step == step.id]
+        if not checks:
+            return
+        self.guard_reads = True
+        try:
+            self.resolve_resources()
+            options = [check for check in checks if isinstance(check, ApiCheck)
+                       and not self.board.unmet_dependencies(check.id) and not self.api_block(check)]
+            if self.client is not None and self.profile.prioritize_checkpoint_api and self.select_checkpoint and len(options) > 1:
+                trigger = self.board.assertions.get(step.id)
+                selected = self.choose_order("api_explorer", step.id, options, trigger, self.select_checkpoint)
+                if selected is not None:
+                    first_api = checks.index(options[0])
+                    chosen = next(check for check in options if check.id == selected)
+                    checks.remove(chosen)
+                    checks.insert(first_api, chosen)
+            for check in checks:
+                self.browser.check_stop()
+                self.processed_checks.add(check.id)
+                self.execute_check(check)
+            self.optional_reads({check.id for check in checks})
+        finally:
+            self.guard_reads = False
+
+    def choose_order(self, role, rule, options, trigger, select):
+        ids = [option.id for option in options]
+        context = [{"check_id": option.id, "path": option.path, "field": option.field,
+                    "expected_status": option.status} for option in options]
+        try:
+            selected, call_id = select(self.browser, rule, context)
+        except BudgetExpired as exc:
+            if exc.code != "model_budget_exhausted":
+                raise
+            return None
+        selected_id = selected if selected in ids else None
+        self.store.record_decision(SpecialistDecisionTrace(
+            role=role, check_id=rule, action_id="prioritize_checkpoint", source="model",
+            allowed_operations=ids, requested_operation=selected, selected_operation=selected_id,
+            provider_call_id=call_id, evidence_refs=trigger.evidence_refs if trigger else []))
+        return selected_id
+
+    def correlate_failures(self):
+        for mapping in self.board.plan.requirements or ():
+            checks = [self.board.assertions.get(rule) for rule in mapping.check_ids]
+            failed = [check for check in checks if check and check.outcome == Outcome.FAIL and check.evidence_refs]
+            for check in failed:
+                related = [other for other in checks if other and other.workflow_id != check.workflow_id
+                           and other.outcome in {Outcome.PASS, Outcome.FAIL} and other.evidence_refs]
+                if not related:
+                    continue
+                self.browser.check_stop()
+                ids = [item.rule_id for item in related]
+                selected = None
+                if len(related) > 1 and self.select_correlation is not None:
+                    try:
+                        selected, call_id = self.select_correlation(self.browser, check.rule_id, [
+                            {"check_id": item.rule_id, "layer": item.workflow_id, "outcome": item.outcome.value}
+                            for item in related])
+                    except BudgetExpired as exc:
+                        if exc.code != "model_budget_exhausted":
+                            raise
+                    else:
+                        self.store.record_decision(SpecialistDecisionTrace(
+                            role="diagnosis", check_id=check.rule_id, action_id="prioritize_correlation", source="model",
+                            allowed_operations=ids, requested_operation=selected,
+                            selected_operation=selected if selected in ids else None, provider_call_id=call_id,
+                            evidence_refs=check.evidence_refs))
+                related.sort(key=lambda item: item.rule_id != selected)
+                refs = list(dict.fromkeys([*check.evidence_refs, *(ref for item in related for ref in item.evidence_refs)]))
+                cross_layer = {"requirement": mapping.id, "check": check.rule_id, "outcome": check.outcome.value,
+                               "related": [{"check": item.rule_id, "layer": item.workflow_id,
+                                            "outcome": item.outcome.value} for item in related],
+                               "evidence_refs": refs}
+                ref = save_evidence(self.board, self.store, "source_evidence",
+                                    f"correlate_{mapping.id}_{check.rule_id}", cross_layer)
+                diagnosis = self.board.diagnoses.setdefault(check.rule_id, {})
+                diagnosis.setdefault("cross_layer", []).append(cross_layer)
+                diagnosis.setdefault("evidence_refs", []).append(ref)
+                self.store.record_decision(SpecialistDecisionTrace(
+                    role="diagnosis", check_id=check.rule_id, action_id="compare_layers", source="deterministic",
+                    allowed_operations=["compare_layers"], selected_operation="compare_layers", evidence_refs=[ref, *refs]))
+
+    def resolve_resources(self):
+        if self.business_submissions == self.last_discovered_submission_count:
+            return
+        try:
+            self.discover()
+            self.last_discovered_submission_count = self.business_submissions
+        except (httpx.HTTPError, EvidenceUnavailable) as exc:
+            if not any(record.action_id == "resource_lookup" for record in self.board.evidence):
+                save_evidence(self.board, self.store, "api_evidence", "resource_lookup",
+                              {"outcome": "UNRESOLVED", "error_type": type(exc).__name__})
+
     def checks_and_diagnosis(self, browser_replay, *, browser_replayable=None, select_replay=None):
         self.guard_reads = True
         try:
@@ -408,25 +525,23 @@ class Support:
 
     def _checks_and_diagnosis(self, browser_replay, browser_replayable, select_replay):
         if browser_replay is not None:
-            try:
-                self.discover()
-            except (httpx.HTTPError, EvidenceUnavailable) as exc:
-                save_evidence(self.board, self.store, "api_evidence", "resource_lookup",
-                              {"outcome": "UNRESOLVED", "error_type": type(exc).__name__})
+            self.resolve_resources()
         check_by_id = {check.id: check for check in self.profile.checks}
         for check in self.profile.checks:
             self.browser.check_stop()
-            if browser_replay is not None or isinstance(check, ApiCheck):
+            if check.after_browser_step is None and (browser_replay is not None or isinstance(check, ApiCheck)):
                 self.execute_check(check)
         if browser_replay is not None:
-            self.optional_reads()
+            self.optional_reads({check.id for check in self.profile.checks if check.id not in self.processed_checks
+                                 and check.after_browser_step is None})
+            self.correlate_failures()
         if browser_replay is None or not self.profile.replay_failures:
             return
         rules = tuple(self.board.failures)
         if self.profile.prioritize_replay and browser_replayable is not None:
             eligible = [rule for rule in rules if not (
                 self.repeat_block(check_by_id[rule]) if rule in check_by_id else browser_replayable(rule))]
-            if self.board.budgets["actions"] + self.board.budgets.get("api_requests", 0) >= self.browser.config.max_actions:
+            if action_budget_used(self.board) >= self.browser.config.max_actions:
                 eligible = []
             rules = self.prioritize_diagnosis(eligible[:12], select_replay)
         for rule in rules[:3]:
@@ -534,8 +649,10 @@ class Support:
             return {"reason": code, "code": code, "error_type": type(exc).__name__}
         return {"reason": str(exc) if isinstance(exc, EvidenceUnavailable) else type(exc).__name__}
 
-    def optional_reads(self):
+    def optional_reads(self, triggers=None):
         for trigger in dict.fromkeys(read.after_check for read in self.profile.optional_api_reads):
+            if triggers is not None and trigger not in triggers:
+                continue
             check = self.board.assertions.get(trigger)
             if check is None or check.outcome not in {Outcome.FAIL, Outcome.INCONCLUSIVE}:
                 continue
@@ -625,7 +742,9 @@ class Support:
                     diagnosis["evidence_refs"].append(source_ref)
             except (EvidenceUnavailable, OSError, ValueError, httpx.HTTPError):
                 diagnosis["explanation"] = "Matching source evidence was unavailable."
-        self.board.diagnoses[rule] = diagnosis
+        prior = self.board.diagnoses.get(rule, {})
+        diagnosis["evidence_refs"] = list(dict.fromkeys([*prior.get("evidence_refs", []), *diagnosis["evidence_refs"]]))
+        self.board.diagnoses[rule] = {**prior, **diagnosis}
         self.store.record_decision(SpecialistDecisionTrace(
             role="diagnosis", check_id=rule, action_id=f"replay_{rule}", source="deterministic",
             allowed_operations=["verify_reproduction"], selected_operation="verify_reproduction",

@@ -28,7 +28,8 @@ def replay_browser(origin, plan, rule):
                "steps": [], "outcome": "INCONCLUSIVE"}
     if reason:
         return {**attempt, "reason": reason}
-    replay = FunctionalBrowser(origin.config, origin.target, origin.board, origin.store, plan.request.sessions, {})
+    replay = FunctionalBrowser(origin.config, origin.target, origin.board, origin.store, plan.request.sessions, {},
+                               browser_read_origins=plan.request.browser_read_origins)
     replay.deadline = origin.deadline
     replay.browser = origin.browser
     contexts = []

@@ -37,6 +37,7 @@
           <label class="span-2">Objective<textarea id="generic-objective" rows="3" required placeholder="Describe what the agent should verify"></textarea></label>
           <label class="span-2">Expected outcomes<textarea id="generic-expected" rows="4" required placeholder="One outcome per line"></textarea></label>
           <label>Test sessions<input id="generic-sessions" value="default" required><small>Use commas to separate session names.</small></label>
+          <label>Public browser data origins<input id="generic-read-origins" placeholder="https://api.example.com"><small>Comma-separated HTTPS origins for public GET/HEAD data used by the page.</small></label>
           <label class="checkbox-label"><input id="generic-submit" type="checkbox">Allow reviewed form submissions</label>
           <details class="span-2 generic-advanced">
             <summary>Test data and connections</summary>
@@ -45,7 +46,7 @@
               <label class="span-2">Account references (JSON)<textarea id="generic-credentials" rows="3" placeholder='{"default":{"username":"QA_BROWSER_TEST_USER","password":"QA_BROWSER_TEST_PASSWORD"}}'></textarea><small>Enter local environment variable names. Keep account values in the dashboard process environment.</small></label>
             </div>
           </details>
-          <label class="span-2">Reviewed browser plan (JSON)<textarea id="generic-plan" rows="10" spellcheck="false" placeholder="Draft a plan or paste a reviewed plan here"></textarea></label>
+          <label class="span-2">Reviewed browser plan (JSON)<textarea id="generic-plan" rows="10" spellcheck="false" placeholder="Draft a plan or paste a reviewed plan here"></textarea><small>Review action triggers, real prerequisites and requirement mappings before approval. Use one observable expected result per line.</small></label>
           <div class="form-actions span-2 generic-plan-actions"><button id="generic-import" type="button" class="button secondary">Use inputs from plan</button><button id="generic-draft" type="button" class="button secondary">Draft plan</button></div>
           <label class="span-2 checkbox-label"><input id="generic-approved" type="checkbox">I reviewed this plan and connection settings</label>
         </div>
@@ -69,7 +70,8 @@
                 <label>JSON field path<input data-api-field="field" placeholder='["data", "state"]'><small>Use a JSON array of keys and indexes. Blank checks the whole response.</small></label>
                 <label>Match<select data-api-field="match"><option value="equals">Equals</option><option value="contains">Contains</option></select></label>
                 <label>Browser session<input data-api-field="session" placeholder="Public endpoint"><small>For login-protected endpoints, use the named browser session.</small></label>
-                <label>Run after check IDs<input data-api-field="depends_on" placeholder="login"><small>Separate IDs with commas. Add the login check ID for an authenticated endpoint.</small></label>
+                <label>Required check IDs<input data-api-field="depends_on" placeholder="login"><small>Separate IDs with commas. Include the login check for an authenticated endpoint.</small></label>
+                <label>Browser checkpoint<input data-api-field="after_browser_step" placeholder="create"><small>Run just after this browser step. Leave blank to verify after the browser workflow.</small></label>
                 <label>Documented response contract<input data-api-field="response_contract" placeholder='{"media_type":"application/json"}'><small>Optional. Enter a JSON media type contract, or {} for a documented empty body. Set an OpenAPI path below.</small></label>
               </div>
             </details>

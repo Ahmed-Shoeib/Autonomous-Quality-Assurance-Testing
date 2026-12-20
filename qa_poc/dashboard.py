@@ -28,7 +28,7 @@ from .preflight import verify_deployment
 from .config import ModelBrowserSettings, Settings, model_api_key
 from .dashboard_workflows import BrowserLaunch, SessionReferences, resolve_session_accounts
 from .deep_contracts import VerificationProfile
-from .deep_verification import compile_reviewed_plan
+from .deep_verification import authentication_prerequisites, compile_reviewed_plan
 from .workflow_contracts import ReviewedWorkflow, WorkflowRequest
 from .storage import EVIDENCE_DIRECTORIES
 
@@ -36,6 +36,15 @@ ASSETS = Path(__file__).with_name("dashboard_assets")
 SECRETS = ("test_database_url", "verifier_database_url", "agent_state_database_url",
            "test_user_a_password", "test_user_b_password", "llm_api_key", "api_auth_value")
 ROLES = ("ui_explorer", "api_explorer", "auth_db_explorer", "diagnosis")
+
+
+def current_platform_revision():
+    package = Path(__file__).resolve().parent
+    digest = hashlib.sha256()
+    for path in sorted(package.glob("*.py")):
+        digest.update(path.name.encode("utf-8"))
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
 
 
 def protect(data: bytes, decrypt=False) -> bytes:
@@ -113,7 +122,7 @@ class Project(BaseModel):
             raise ValueError("Set the reviewed browser request to the project target URL")
         if self.browser_plan is not None and self.browser_plan.request != self.browser_request:
             raise PydanticCustomError("browser_plan_mismatch", "The reviewed plan differs from the project inputs.")
-        if self.browser_plan is not None and self.browser_plan.requirements is not None:
+        if self.browser_plan is not None:
             try:
                 compile_reviewed_plan(self.browser_plan, self.browser_verification)
             except ValueError:
@@ -151,6 +160,7 @@ def _settings_payload(cfg):
 class Dashboard:
     def __init__(self, cfg, root=None):
         self.cfg = cfg
+        self.platform_revision = current_platform_revision()
         self.root = Path(root or ".local/dashboard").resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.lock = threading.Lock()
@@ -312,7 +322,7 @@ class Dashboard:
         control.mkdir()
         settings = _settings_payload(cfg)
         settings.update(dashboard_run_id=run_id, stop_file=str(control / "stop"), live_stream_dir=str(control))
-        metadata.update(started_at=time.time(), run_id=run_id,
+        metadata.update(started_at=time.time(), run_id=run_id, platform_revision=self.platform_revision,
                         limits={"actions": cfg.max_actions, "seconds": cfg.max_seconds,
                                 "model_tokens": cfg.max_model_tokens})
         (control / "control.json").write_text(json.dumps(metadata), encoding="utf-8")
@@ -343,6 +353,11 @@ class Dashboard:
         report = read_json(folder / "report.json")
         active = run_id == self.current_id and self.running()
         status = ("STOPPING" if (control / "stop").exists() else "RUNNING") if active else ("COMPLETED" if report else "INTERRUPTED")
+        worker = read_json(control / "worker.json", {})
+        worker_error = ""
+        if not active and not report and worker.get("status") == "FAILED":
+            status = "BLOCKED"
+            worker_error = f"Worker failed before writing a report ({worker.get('error_type', 'unknown error')})"
         if active and not board:
             status = "STARTING" if not (control / "stop").exists() else "STOPPING"
         events = []
@@ -363,7 +378,7 @@ class Dashboard:
                 "mode": report.get("execution_mode") if report else board.get("mode"),
                 "started_at": board.get("started_at"), "agent_status": board.get("agent_status", {}),
                 "assertions": assertions, "budgets": board.get("budgets", {}), "events": events[-100:],
-                "stop_reason": report.get("stop_reason", "") if report else board.get("stop_reason", ""),
+                "stop_reason": report.get("stop_reason", "") if report else board.get("stop_reason") or worker_error,
                 "report_available": report is not None, "frame": read_json(control / "frame.json")}
 
 
@@ -394,6 +409,11 @@ def create_app(cfg=None, root=None):
                 return JSONResponse({"detail": "Open the dashboard to start a local session"}, status_code=401)
             if request.method in ("POST", "PUT", "DELETE") and "application/json" not in request.headers.get("content-type", ""):
                 return JSONResponse({"detail": "JSON request required"}, status_code=415)
+        if (request.method == "POST" and request.url.path.startswith("/api/")
+                and request.url.path.endswith(("/start", "/draft"))
+                and current_platform_revision() != state.platform_revision):
+            return JSONResponse({"detail": "QA Studio code changed. Restart the dashboard before drafting or starting a run."},
+                                status_code=409)
         response = await call_next(request)
         response.headers.update({"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
             "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
@@ -449,11 +469,24 @@ def create_app(cfg=None, root=None):
         try:
             if state.projects[project_id]["config"].get("kind") == "browser":
                 project, _ = state.browser_settings_for(project_id)
+                warnings = []
                 if project.browser_plan:
-                    state.reviewed_launch(project, approved=True)
+                    launch = state.reviewed_launch(project, approved=True)
+                    profile = launch.verification
+                    if launch.plan.requirements is None:
+                        warnings.append("The reviewed plan has no requirement mapping.")
+                    if profile is not None:
+                        checks = compile_reviewed_plan(launch.plan, profile)
+                        missing = [rule for rule, login in authentication_prerequisites(launch.plan, checks, profile).items()
+                                   if not login]
+                        if missing:
+                            warnings.append("Authenticated API checks need a dependency on sign-in in the same session: "
+                                            + ", ".join(missing))
                 else:
                     resolve_session_accounts(project.browser_credentials)
-                return {"status": "READY", "message": "Project configuration and available credential references checked"}
+                    warnings.append("Draft or import a plan before approval.")
+                return {"status": "READY", "message": "Project configuration and available credential references checked",
+                        "warnings": warnings}
             state.preflight(project_id)
             return {"status": "READY", "message": "Website, API, source version and database connections verified"}
         except Exception as exc:
@@ -480,7 +513,9 @@ def create_app(cfg=None, root=None):
             project, cfg = state.browser_settings_for(project_id)
             if project.kind != "browser" or project.browser_request is None:
                 raise ValueError("Save a generic website project before drafting")
-            return draft_workflow(cfg, project.browser_request)
+            drafts = state.root / "drafts" / project_id
+            drafts.mkdir(parents=True, exist_ok=True)
+            return draft_workflow(cfg, project.browser_request, trace_path=drafts / f"{uuid4().hex}.trace.json")
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
         except Exception:
@@ -510,6 +545,9 @@ def create_app(cfg=None, root=None):
     @app.get("/api/runs")
     def runs():
         ids = {p.name for p in state.cfg.runs_dir.glob("run_*") if re.fullmatch(r"run_[a-f0-9]{12}", p.name)}
+        ids.update(path.parent.name for path in state.root.glob("run_*/worker.json")
+                   if re.fullmatch(r"run_[a-f0-9]{12}", path.parent.name)
+                   and read_json(path, {}).get("status") == "FAILED")
         if state.current_id:
             ids.add(state.current_id)
         result = []

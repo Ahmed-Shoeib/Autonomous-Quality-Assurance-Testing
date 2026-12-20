@@ -28,6 +28,7 @@ class CheckBase(Contract):
     expected: JsonValue
     match: Literal["equals", "contains"] = "equals"
     depends_on: list[CheckId] = Field(default_factory=list)
+    after_browser_step: CheckId | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ApiResponseContract(Contract):
@@ -156,6 +157,7 @@ class VerificationProfile(Contract):
     openapi_path: str | None = None
     replay_failures: bool = False
     prioritize_replay: bool = Field(default=False, exclude_if=lambda value: not value)
+    prioritize_checkpoint_api: bool = Field(default=False, exclude_if=lambda value: not value)
     resources: ResourcePolicy | None = None
     source: SourceProfile | None = None
     optional_api_reads: list[ApiEvidenceRead] = Field(default_factory=list, max_length=12, exclude_if=lambda value: not value)

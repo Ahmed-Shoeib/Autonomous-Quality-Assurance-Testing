@@ -1,0 +1,908 @@
+[
+  {
+    "kind": "browser",
+    "name": "Cooperation verification - Practice Test Automation",
+    "app_url": "https://practicetestautomation.com/practice-test-login",
+    "browser_request": {
+      "target": {
+        "url": "https://practicetestautomation.com/practice-test-login/",
+        "adapter": "browser"
+      },
+      "objective": {
+        "description": "Use the published student demo account to sign in, verify the success page and Log out control, then use Log out and verify the login form is displayed again. In a separate browser session, submit the published invalid-password example and verify its exact error.",
+        "expected_outcomes": [
+          "The exact URL is https://practicetestautomation.com/logged-in-successfully/ after login.",
+          "The success page displays the Log out control.",
+          "After using Log out, the exact URL is https://practicetestautomation.com/practice-test-login/ and the login form displays Submit.",
+          "The independent invalid-password scenario displays Your password is invalid!"
+        ],
+        "test_data": {}
+      },
+      "sessions": [
+        "demo",
+        "negative"
+      ],
+      "allow_submit": true,
+      "retain_fixture_data": false
+    },
+    "browser_plan": {
+      "request": {
+        "target": {
+          "url": "https://practicetestautomation.com/practice-test-login/",
+          "adapter": "browser"
+        },
+        "objective": {
+          "description": "Use the published student demo account to sign in, verify the success page and Log out control, then use Log out and verify the login form is displayed again. In a separate browser session, submit the published invalid-password example and verify its exact error.",
+          "expected_outcomes": [
+            "The exact URL is https://practicetestautomation.com/logged-in-successfully/ after login.",
+            "The success page displays the Log out control.",
+            "After using Log out, the exact URL is https://practicetestautomation.com/practice-test-login/ and the login form displays Submit.",
+            "The independent invalid-password scenario displays Your password is invalid!"
+          ],
+          "test_data": {}
+        },
+        "sessions": [
+          "demo",
+          "negative"
+        ],
+        "allow_submit": true,
+        "retain_fixture_data": false
+      },
+      "steps": [
+        {
+          "id": "login",
+          "goal": "Sign in with the published student demo account and land on the success page.",
+          "expected": "https://practicetestautomation.com/logged-in-successfully/",
+          "field": "url",
+          "match": "equals",
+          "session": "demo",
+          "needs_login": true,
+          "depends_on": [],
+          "actions": [
+            "fill",
+            "submit",
+            "check"
+          ],
+          "gate": null,
+          "readiness": {
+            "conditions": [
+              {
+                "kind": "loading_complete"
+              }
+            ],
+            "timeout_ms": 5000,
+            "after_action": "submit",
+            "after_control": null
+          }
+        },
+        {
+          "id": "success-logout-control",
+          "goal": "Verify the success page displays the Log out control.",
+          "expected": "Log out",
+          "field": "visible_control",
+          "match": "equals",
+          "session": "demo",
+          "needs_login": false,
+          "depends_on": [
+            "login"
+          ],
+          "actions": [
+            "check"
+          ],
+          "gate": null
+        },
+        {
+          "id": "logout",
+          "goal": "Use Log out and verify the login form is displayed again with Submit.",
+          "expected": "https://practicetestautomation.com/practice-test-login/",
+          "field": "url",
+          "match": "equals",
+          "session": "demo",
+          "needs_login": false,
+          "depends_on": [
+            "success-logout-control"
+          ],
+          "actions": [
+            "click",
+            "check"
+          ],
+          "gate": null,
+          "readiness": {
+            "conditions": [
+              {
+                "name": "Submit",
+                "role": "button",
+                "kind": "control_enabled"
+              }
+            ],
+            "timeout_ms": 5000,
+            "after_action": "click",
+            "after_control": {
+              "name": "Log out",
+              "role": "link"
+            }
+          }
+        },
+        {
+          "id": "returned-form-submit",
+          "goal": "Verify the login form displays the Submit control",
+          "expected": "Submit",
+          "field": "visible_control",
+          "match": "equals",
+          "session": "demo",
+          "needs_login": false,
+          "depends_on": [
+            "logout"
+          ],
+          "actions": [
+            "check"
+          ],
+          "gate": null
+        },
+        {
+          "needs_login": true,
+          "readiness": {
+            "conditions": [
+              {
+                "kind": "stable_result",
+                "field": "visible_text",
+                "quiet_ms": 400
+              }
+            ],
+            "after_action": "submit",
+            "timeout_ms": 5000
+          },
+          "goal": "In the independent negative session, fill the published invalid-password example and submit once; verify its visible error.",
+          "expected": "Your password is invalid!",
+          "match": "contains",
+          "id": "invalid-password",
+          "session": "negative",
+          "field": "visible_text",
+          "actions": [
+            "fill",
+            "submit",
+            "check"
+          ]
+        }
+      ],
+      "requirements": [
+        {
+          "id": "success-url",
+          "outcome_index": 0,
+          "check_ids": [
+            "login"
+          ],
+          "unsupported_reason": null
+        },
+        {
+          "id": "logout-control",
+          "outcome_index": 1,
+          "check_ids": [
+            "success-logout-control"
+          ],
+          "unsupported_reason": null
+        },
+        {
+          "id": "returned-login-form",
+          "outcome_index": 2,
+          "check_ids": [
+            "logout",
+            "returned-form-submit"
+          ],
+          "unsupported_reason": null
+        },
+        {
+          "id": "invalid-password",
+          "check_ids": [
+            "invalid-password"
+          ],
+          "outcome_index": 3
+        }
+      ]
+    },
+    "browser_credentials": {
+      "demo": {
+        "username": "QA_BROWSER_PUBLIC_PRACTICE_USER",
+        "password": "QA_BROWSER_PUBLIC_PRACTICE_PASSWORD"
+      },
+      "negative": {
+        "password": "QA_BROWSER_PUBLIC_PRACTICE_INVALID_PASSWORD",
+        "username": "QA_BROWSER_PUBLIC_PRACTICE_USER"
+      }
+    },
+    "browser_verification": null,
+    "max_actions": 60,
+    "max_seconds": 600,
+    "max_model_tokens": 60000,
+    "browser_headless": true,
+    "llm_provider": "groq",
+    "llm_model": "qwen/qwen3.8-27b",
+    "llm_reasoning_effort": "none"
+  },
+  {
+    "kind": "browser",
+    "name": "Cooperation verification - SauceDemo cart",
+    "app_url": "https://www.saucedemo.com",
+    "browser_request": {
+      "target": {
+        "url": "https://www.saucedemo.com/",
+        "adapter": "browser"
+      },
+      "objective": {
+        "description": "Using the public standard demo account in a fresh session, add the Sauce Labs Backpack (the only item) to the demo cart, verify it in the cart, verify persistence after a real browser reload, and remove the backpack. End on the empty cart, without navigating to checkout or placing any order.",
+        "expected_outcomes": [
+          "https://www.saucedemo.com/inventory.html",
+          "Sauce Labs Backpack in Your Cart",
+          "Sauce Labs Backpack remains in Your Cart after reload",
+          "The cart is empty, with the Description header followed directly by Continue Shopping and no product row."
+        ],
+        "test_data": {
+          "item": "Sauce Labs Backpack"
+        }
+      },
+      "sessions": [
+        "demo"
+      ],
+      "allow_submit": true,
+      "retain_fixture_data": false
+    },
+    "browser_plan": {
+      "request": {
+        "target": {
+          "url": "https://www.saucedemo.com/",
+          "adapter": "browser"
+        },
+        "objective": {
+          "description": "Using the public standard demo account in a fresh session, add the Sauce Labs Backpack (the only item) to the demo cart, verify it in the cart, verify persistence after a real browser reload, and remove the backpack. End on the empty cart, without navigating to checkout or placing any order.",
+          "expected_outcomes": [
+            "https://www.saucedemo.com/inventory.html",
+            "Sauce Labs Backpack in Your Cart",
+            "Sauce Labs Backpack remains in Your Cart after reload",
+            "The cart is empty, with the Description header followed directly by Continue Shopping and no product row."
+          ],
+          "test_data": {
+            "item": "Sauce Labs Backpack"
+          }
+        },
+        "sessions": [
+          "demo"
+        ],
+        "allow_submit": true,
+        "retain_fixture_data": false
+      },
+      "steps": [
+        {
+          "id": "login",
+          "goal": "Log in with the public standard demo account in a fresh session and land on the inventory page.",
+          "expected": "https://www.saucedemo.com/inventory.html",
+          "field": "url",
+          "match": "equals",
+          "session": "demo",
+          "needs_login": true,
+          "depends_on": [],
+          "actions": [
+            "navigate",
+            "fill",
+            "submit",
+            "check"
+          ],
+          "gate": {
+            "field": "path",
+            "match": "equals",
+            "value": "/inventory.html"
+          }
+        },
+        {
+          "id": "add_and_verify",
+          "goal": "Add only the Sauce Labs Backpack to the cart and confirm it on Your Cart. Use its product detail page to disambiguate identical Add to cart buttons if needed. Do not enter checkout.",
+          "expected": "Sauce Labs Backpack",
+          "field": "visible_text",
+          "match": "contains",
+          "session": "demo",
+          "needs_login": false,
+          "depends_on": [
+            "login"
+          ],
+          "actions": [
+            "click",
+            "check"
+          ],
+          "gate": {
+            "field": "path",
+            "match": "equals",
+            "value": "/cart.html"
+          }
+        },
+        {
+          "id": "reload_persist",
+          "goal": "First perform a real browser reload on Your Cart. Then check whether the backpack is still shown. Do not enter checkout.",
+          "expected": "Sauce Labs Backpack",
+          "field": "visible_text",
+          "match": "contains",
+          "session": "demo",
+          "needs_login": false,
+          "depends_on": [
+            "add_and_verify"
+          ],
+          "actions": [
+            "reload",
+            "check"
+          ],
+          "gate": null,
+          "readiness": {
+            "conditions": [
+              {
+                "kind": "loading_complete"
+              }
+            ],
+            "timeout_ms": 5000,
+            "after_action": "reload",
+            "after_control": null
+          }
+        },
+        {
+          "id": "remove_and_empty",
+          "goal": "Remove the backpack using its Remove button. Verify the product row is gone while remaining on Your Cart. Do not enter checkout.",
+          "expected": "Description\nContinue Shopping",
+          "field": "visible_text",
+          "match": "contains",
+          "session": "demo",
+          "needs_login": false,
+          "depends_on": [
+            "reload_persist"
+          ],
+          "actions": [
+            "click",
+            "check"
+          ],
+          "gate": null,
+          "readiness": {
+            "conditions": [
+              {
+                "kind": "loading_complete"
+              }
+            ],
+            "timeout_ms": 5000,
+            "after_action": "click",
+            "after_control": {
+              "name": "Remove",
+              "role": "button"
+            }
+          }
+        }
+      ],
+      "requirements": [
+        {
+          "id": "login",
+          "outcome_index": 0,
+          "check_ids": [
+            "login"
+          ],
+          "unsupported_reason": null
+        },
+        {
+          "id": "add_and_verify",
+          "outcome_index": 1,
+          "check_ids": [
+            "add_and_verify"
+          ],
+          "unsupported_reason": null
+        },
+        {
+          "id": "reload_persist",
+          "outcome_index": 2,
+          "check_ids": [
+            "reload_persist"
+          ],
+          "unsupported_reason": null
+        },
+        {
+          "id": "remove_and_empty",
+          "outcome_index": 3,
+          "check_ids": [
+            "remove_and_empty"
+          ],
+          "unsupported_reason": null
+        }
+      ]
+    },
+    "browser_credentials": {
+      "demo": {
+        "username": "QA_BROWSER_SAUCE_USER",
+        "password": "QA_BROWSER_SAUCE_PASSWORD"
+      }
+    },
+    "browser_verification": null,
+    "max_actions": 60,
+    "max_seconds": 600,
+    "max_model_tokens": 60000,
+    "browser_headless": true,
+    "llm_provider": "groq",
+    "llm_model": "qwen/qwen3.8-27b",
+    "llm_reasoning_effort": "none"
+  },
+  {
+    "kind": "browser",
+    "name": "Cooperation verification - Toolshop catalog with reviewed origin",
+    "app_url": "https://with-bugs.practicesoftwaretesting.com",
+    "browser_request": {
+      "target": {
+        "url": "https://with-bugs.practicesoftwaretesting.com/",
+        "adapter": "browser"
+      },
+      "objective": {
+        "description": "Check the Toolshop catalog's Pliers filter, descending price sort, and Search button label.",
+        "expected_outcomes": [
+          "The Search button has the visible label Search after reloading.",
+          "The Pliers category is available before testing catalog filters.",
+          "The Pliers filter shows these five named products: Combination Pliers, Pliers, Bolt Cutters, Long Nose Pliers and Slip Joint Pliers.",
+          "The five named Pliers results display in descending price order after using Price (High - Low)."
+        ],
+        "test_data": {
+          "sort_order": "Price (High - Low)"
+        }
+      },
+      "sessions": [
+        "default"
+      ],
+      "browser_read_origins": [
+        "https://api-with-bugs.practicesoftwaretesting.com/"
+      ],
+      "allow_submit": false,
+      "retain_fixture_data": false
+    },
+    "browser_plan": {
+      "request": {
+        "target": {
+          "url": "https://with-bugs.practicesoftwaretesting.com/",
+          "adapter": "browser"
+        },
+        "objective": {
+          "description": "Check the Toolshop catalog's Pliers filter, descending price sort, and Search button label.",
+          "expected_outcomes": [
+            "The Search button has the visible label Search after reloading.",
+            "The Pliers category is available before testing catalog filters.",
+            "The Pliers filter shows these five named products: Combination Pliers, Pliers, Bolt Cutters, Long Nose Pliers and Slip Joint Pliers.",
+            "The five named Pliers results display in descending price order after using Price (High - Low)."
+          ],
+          "test_data": {
+            "sort_order": "Price (High - Low)"
+          }
+        },
+        "sessions": [
+          "default"
+        ],
+        "browser_read_origins": [
+          "https://api-with-bugs.practicesoftwaretesting.com/"
+        ],
+        "allow_submit": false,
+        "retain_fixture_data": false
+      },
+      "steps": [
+        {
+          "id": "search_label_after_reload",
+          "goal": "Reload the storefront and check that the search action is labeled Search.",
+          "expected": "Search",
+          "field": "visible_control",
+          "match": "equals",
+          "session": "default",
+          "needs_login": false,
+          "depends_on": [],
+          "actions": [
+            "reload",
+            "check"
+          ],
+          "gate": null,
+          "readiness": {
+            "conditions": [
+              {
+                "kind": "loading_complete"
+              }
+            ],
+            "timeout_ms": 5000,
+            "after_action": "reload",
+            "after_control": null
+          }
+        },
+        {
+          "id": "catalog_filter_ready",
+          "goal": "Wait for the Pliers category checkbox to become available before attempting catalog checks.",
+          "expected": "Pliers",
+          "field": "visible_control",
+          "match": "equals",
+          "session": "default",
+          "needs_login": false,
+          "depends_on": [],
+          "actions": [
+            "check"
+          ],
+          "gate": null,
+          "readiness": {
+            "conditions": [
+              {
+                "kind": "loading_complete"
+              },
+              {
+                "name": "Pliers",
+                "role": "checkbox",
+                "kind": "control_enabled"
+              }
+            ],
+            "timeout_ms": 5000,
+            "after_action": null,
+            "after_control": null
+          }
+        },
+        {
+          "id": "pliers_filter_results",
+          "goal": "Select the Pliers checkbox and verify the five named products are present. Their initial order is unspecified.",
+          "expected": [
+            "\nCombination Pliers\nA",
+            "\nPliers\nA",
+            "\nBolt Cutters\nA",
+            "\nLong Nose Pliers\nA",
+            "\nSlip Joint Pliers\nA"
+          ],
+          "field": "visible_text",
+          "match": "contains_all",
+          "session": "default",
+          "needs_login": false,
+          "depends_on": [
+            "catalog_filter_ready"
+          ],
+          "actions": [
+            "toggle",
+            "check"
+          ],
+          "gate": null,
+          "readiness": {
+            "conditions": [
+              {
+                "kind": "loading_complete"
+              },
+              {
+                "kind": "stable_result",
+                "field": "visible_text",
+                "quiet_ms": 900,
+                "allow_empty": false
+              }
+            ],
+            "timeout_ms": 5000,
+            "after_action": "toggle",
+            "after_control": {
+              "name": "Pliers",
+              "role": "checkbox"
+            }
+          }
+        },
+        {
+          "id": "pliers_descending_prices",
+          "goal": "Ensure the Pliers filter is selected, then choose the Price (High - Low) sort using the sort_order data field.",
+          "expected": [
+            "\nBolt Cutters\nA",
+            "\nLong Nose Pliers\nA",
+            "\nCombination Pliers\nA",
+            "\nPliers\nA",
+            "\nSlip Joint Pliers\nA"
+          ],
+          "field": "visible_text",
+          "match": "in_order",
+          "session": "default",
+          "needs_login": false,
+          "depends_on": [
+            "catalog_filter_ready"
+          ],
+          "actions": [
+            "toggle",
+            "select",
+            "check"
+          ],
+          "gate": null,
+          "readiness": {
+            "conditions": [
+              {
+                "kind": "loading_complete"
+              },
+              {
+                "kind": "stable_result",
+                "field": "visible_text",
+                "quiet_ms": 900,
+                "allow_empty": false
+              }
+            ],
+            "timeout_ms": 5000,
+            "after_action": "select",
+            "after_control": null
+          }
+        }
+      ],
+      "requirements": [
+        {
+          "id": "search_label_after_reload",
+          "outcome_index": 0,
+          "check_ids": [
+            "search_label_after_reload"
+          ],
+          "unsupported_reason": null
+        },
+        {
+          "id": "catalog_filter_ready",
+          "outcome_index": 1,
+          "check_ids": [
+            "catalog_filter_ready"
+          ],
+          "unsupported_reason": null
+        },
+        {
+          "id": "pliers_filter_results",
+          "outcome_index": 2,
+          "check_ids": [
+            "pliers_filter_results"
+          ],
+          "unsupported_reason": null
+        },
+        {
+          "id": "pliers_descending_prices",
+          "outcome_index": 3,
+          "check_ids": [
+            "pliers_descending_prices"
+          ],
+          "unsupported_reason": null
+        }
+      ]
+    },
+    "browser_credentials": {},
+    "browser_verification": {
+      "checks": [],
+      "api_token_env": null,
+      "api_session": null,
+      "database_url_env": null,
+      "openapi_path": null,
+      "replay_failures": true,
+      "prioritize_replay": true,
+      "resources": null,
+      "source": null
+    },
+    "max_actions": 60,
+    "max_seconds": 600,
+    "max_model_tokens": 60000,
+    "browser_headless": true,
+    "llm_provider": "groq",
+    "llm_model": "qwen/qwen3.8-27b",
+    "llm_reasoning_effort": "none"
+  },
+  {
+    "llm_model": "qwen/qwen3.8-27b",
+    "llm_provider": "groq",
+    "browser_credentials": {
+      "owner": {
+        "username": "QA_BROWSER_COOPERATION_USER",
+        "password": "QA_BROWSER_COOPERATION_PASSWORD"
+      }
+    },
+    "app_url": "http://127.0.0.1:8124/",
+    "max_actions": 60,
+    "browser_plan": {
+      "request": {
+        "target": {
+          "url": "http://127.0.0.1:8124/"
+        },
+        "objective": {
+          "description": "Sign in as the approved synthetic owner. Create a single synthetic incomplete task, independently verify the same owned record in API and PostgreSQL, then reload the UI and verify the task remains visible. Reconcile only the run-owned record.",
+          "test_data": {
+            "title": "QA cooperation persistence sample"
+          },
+          "expected_outcomes": [
+            "The owner signs in and sees the task creation control.",
+            "The list finishes refreshing after creating the one synthetic task.",
+            "The same incomplete task is available in the API, stored in PostgreSQL and still visible in the UI after reload."
+          ]
+        },
+        "allow_submit": true,
+        "sessions": [
+          "owner"
+        ]
+      },
+      "steps": [
+        {
+          "actions": [
+            "fill",
+            "submit",
+            "check"
+          ],
+          "readiness": {
+            "conditions": [
+              {
+                "role": "button",
+                "kind": "control_enabled",
+                "name": "Create task"
+              }
+            ],
+            "after_control": {
+              "role": "button",
+              "name": "Sign in"
+            },
+            "timeout_ms": 5000,
+            "after_action": "submit"
+          },
+          "session": "owner",
+          "match": "equals",
+          "expected": "Create task",
+          "field": "visible_control",
+          "id": "login",
+          "needs_login": true,
+          "goal": "Fill the approved owner credentials and sign in. Verify that the task creation control is available."
+        },
+        {
+          "goal": "Fill the Task title from the title alias and use Create task once. Verify the task list has finished refreshing.",
+          "depends_on": [
+            "login"
+          ],
+          "id": "create",
+          "actions": [
+            "fill",
+            "submit",
+            "check"
+          ],
+          "session": "owner",
+          "field": "status_text",
+          "expected": "Task list loaded",
+          "readiness": {
+            "conditions": [
+              {
+                "field": "status_text",
+                "quiet_ms": 400,
+                "kind": "stable_result"
+              }
+            ],
+            "after_control": {
+              "role": "button",
+              "name": "Create task"
+            },
+            "timeout_ms": 5000,
+            "after_action": "submit"
+          }
+        },
+        {
+          "goal": "Reload normally and check whether the same incomplete task remains visible.",
+          "depends_on": [
+            "create"
+          ],
+          "id": "reload",
+          "actions": [
+            "reload",
+            "check"
+          ],
+          "session": "owner",
+          "field": "visible_text",
+          "expected": "QA cooperation persistence sample - incomplete",
+          "readiness": {
+            "conditions": [
+              {
+                "role": "button",
+                "kind": "control_enabled",
+                "name": "Create task"
+              },
+              {
+                "field": "status_text",
+                "quiet_ms": 400,
+                "kind": "stable_result"
+              }
+            ],
+            "timeout_ms": 5000,
+            "after_action": "reload"
+          }
+        }
+      ],
+      "requirements": [
+        {
+          "outcome_index": 0,
+          "id": "owner-sign-in",
+          "check_ids": [
+            "login"
+          ]
+        },
+        {
+          "outcome_index": 1,
+          "id": "create-and-refresh",
+          "check_ids": [
+            "create"
+          ]
+        },
+        {
+          "outcome_index": 2,
+          "id": "cross-layer-persistence",
+          "check_ids": [
+            "api_tasks",
+            "api_owned_title",
+            "db_owned_title",
+            "reload"
+          ]
+        }
+      ]
+    },
+    "max_seconds": 600,
+    "max_model_tokens": 60000,
+    "browser_verification": {
+      "api_session": "owner",
+      "checks": [
+        {
+          "depends_on": [
+            "login",
+            "create"
+          ],
+          "status": 200,
+          "id": "api_tasks",
+          "status_only": true,
+          "path": "/api/tasks",
+          "after_browser_step": "create",
+          "layer": "api",
+          "expected": null
+        },
+        {
+          "depends_on": [
+            "login",
+            "create"
+          ],
+          "id": "api_owned_title",
+          "path": "/api/tasks/{id}",
+          "after_browser_step": "create",
+          "layer": "api",
+          "item": true,
+          "field": [
+            "title"
+          ],
+          "expected": "QA cooperation persistence sample"
+        },
+        {
+          "key_column": "run_id",
+          "table": "tasks",
+          "expected": "QA cooperation persistence sample",
+          "layer": "database",
+          "id": "db_owned_title",
+          "run_marker": true,
+          "column": "title",
+          "depends_on": [
+            "create"
+          ],
+          "after_browser_step": "create"
+        }
+      ],
+      "database_url_env": "QA_VERIFIER_COOPERATION",
+      "prioritize_checkpoint_api": true,
+      "resources": {
+        "remove": true,
+        "owner_field": "run_id",
+        "lookup_path": "/api/tasks",
+        "submit_path": "/api/tasks",
+        "lookup_parameter": "run_id",
+        "id_field": "id",
+        "item_path": "/api/tasks/{id}",
+        "marker_in_header": true
+      }
+    },
+    "llm_reasoning_effort": "none",
+    "browser_request": {
+      "target": {
+        "url": "http://127.0.0.1:8124/"
+      },
+      "objective": {
+        "description": "Sign in as the approved synthetic owner. Create a single synthetic incomplete task, independently verify the same owned record in API and PostgreSQL, then reload the UI and verify the task remains visible. Reconcile only the run-owned record.",
+        "test_data": {
+          "title": "QA cooperation persistence sample"
+        },
+        "expected_outcomes": [
+          "The owner signs in and sees the task creation control.",
+          "The list finishes refreshing after creating the one synthetic task.",
+          "The same incomplete task is available in the API, stored in PostgreSQL and still visible in the UI after reload."
+        ]
+      },
+      "allow_submit": true,
+      "sessions": [
+        "owner"
+      ]
+    },
+    "name": "Cooperation verification - Task Lab persistence",
+    "kind": "browser"
+  }
+]

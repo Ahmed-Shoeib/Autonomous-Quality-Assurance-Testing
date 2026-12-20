@@ -194,7 +194,9 @@ def test_independent_api_continues_after_browser_or_provider_failure(tmp_path, m
         monkeypatch.setattr(browser_workflow, "structured_model", lambda *_: SimpleNamespace(invoke=provider_error))
         chooser = None
     with site() as (url, counts, _):
-        workflow = plan(url, [step("ui", "Fixture", [], field="title")])
+        # A check-only step has no model call to fail.
+        actions = ["reload"] if failure == "provider" else []
+        workflow = plan(url, [step("ui", "Fixture", actions, field="title")])
         verification = VerificationProfile(checks=[api("public", "/public"),
                                                    api("dependent", "/left", depends_on=["ui"])])
         report, _ = run_reviewed_workflow(config(tmp_path, llm_rate_limit_retries=0), workflow,
